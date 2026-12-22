@@ -17,6 +17,7 @@ A council has two to five members from Claude Code, OpenAI Codex and Google's An
 - **Your council.** Mix companies and models, and choose who drafts and who only advises. An adviser has no version to defend.
 - **Evidence over confidence.** At the Quality level, a serious objection must quote the passage and its evidence, or it counts as minor.
 - **You break the ties.** When the agents split or have a question, you see the options with a recommendation. You can also let it continue on its own.
+- **Picks up where you left off.** Open a project folder and it finds the latest versions, handovers and earlier results, then continues.
 - **Long work in stages.** A paper or a design moves from outline to draft to revision, and each stage builds on the agreed results before it.
 - **A record you can read.** Every draft, vote, objection and answer is saved as Markdown, and a stopped run resumes where it left off.
 
@@ -92,6 +93,22 @@ Templates fill in stages and quality criteria that you can edit:
 | Product version | Current state and goals → Concepts → Specification |
 
 **Brainstorm** keeps every distinct idea when versions are merged, then narrows them to a shortlist with a quick test for each. Different models can still think alike, so add your own ideas to the task as well. **Content** works best when you add a few samples of your own writing to the shared files and describe the audience and voice in the task; otherwise merged text can sound generic.
+
+### Continue a project
+
+Open a folder that already has work in it and the council picks up where it was left. Choose the folder in the app, or press **Continue** in the window. It looks through the folder on your computer, without asking a model, for:
+
+- **Handovers and records**: files such as `HANDOFF.md`, `Next_steps.md`, `Status` or `Decisions.md`, and recent documents that open like a handover.
+- **The latest version of each document**: `Plan_RevD` over `Plan_RevC`, a new file over the same name in an older folder. Folders named archive, old, backup and similar are set aside, whatever their dates.
+- **Earlier council results** in `Team_Reviews`, newest first, and any review that was not finished.
+
+Tick or untick what they should start from, and say what to work on if you know. Then they run three stages:
+
+1. **Where it stands**: what is finished, decided and open, and where a handover and the files disagree. If you named no step, they ask you which one to do, with a recommendation.
+2. **Next step**: that step, done completely. Changes come as replacement text with the file and section they belong to.
+3. **Handover**: saved as `Handover.md` with the result. The next time you continue, they start from it.
+
+Every member gets a map of the folder: file names, dates and which files are older versions. **Folder access is on in this mode**, so Claude and Codex members can open other files, such as figures and PDFs, read-only. Hidden files and files named like a password or key are left out of the search and the map, but folder access itself does not block them, so keep secrets out of the folder. Your project files are never changed.
 
 ### Checkpoints
 
@@ -182,7 +199,7 @@ Runs can be resumed after any stop. Completed replies are never requested again.
 
 ## Access and privacy
 
-- By default the models see only the files you add. They run with no tools, no shell and no web access.
+- By default the models see only the files you add. They run with no tools, no shell and no web access. **Continue a project** turns folder access on; you can untick it.
 - **Let Claude and Codex read the project folder** gives those members read-only access so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. Keep secrets out of that folder.
 - **Web search** allows public checks. Search queries leave your machine.
 - **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed.
@@ -213,6 +230,7 @@ Use those for code and quick decisions. Areopagus is for longer documents built 
 clients.py    CLI discovery, command lines, output parsing
 team.py       settings, templates, council members, turn modes, run records
 peer.py       Peer mode: stages, blind review, merge, checkpoints, budget
+scan.py       finds the latest work and handovers of an existing project
 desk.py       the window
 selftest.py   offline tests with synthetic replies
 ```

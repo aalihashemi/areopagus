@@ -51,14 +51,15 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
 #main{display:flex;flex-direction:column;min-height:0;overflow-y:auto}
 #notice{background:var(--rise);padding:10px clamp(16px,3vw,32px)}
 @keyframes breathe{50%{opacity:.35}}
-@media(max-width:820px){#app{display:block;height:auto}#main{overflow:visible}#side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 16px;gap:10px}#project{padding:5px 14px}#runs{grid-column:1/-1;flex-direction:row;overflow-x:auto;gap:6px;margin:0;padding:0}#runs button{flex:0 0 auto;width:auto;max-width:270px}#brand{font-size:21px}#tools{grid-row:1;grid-column:2;border:0;padding:0}#tools button{padding-inline:8px}}
+@media(max-width:820px){#app{display:block;height:auto}#main{overflow:visible}#side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 16px;gap:10px}#project{padding:5px 14px;grid-column:1/-1}#runs{grid-column:1/-1;flex-direction:row;overflow-x:auto;gap:6px;margin:0;padding:0}#runs button{flex:0 0 auto;width:auto;max-width:270px}#brand{font-size:21px}#tools{grid-row:1;grid-column:2;border:0;padding:0}#tools button{padding-inline:8px}}
 @media(max-width:520px){#tools{grid-row:auto;grid-column:1/-1}#brand{grid-column:1/-1}}
 </style>
 <div id="app">
   <aside id="side">
     <div id="brand" class="title"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M1 30C9 28 12 17 18 15s9 9 15 15Z" fill="#1b2f4c"/><path d="M12 14h12v-2.4H12Zm1 1h2.2v7H13Zm3.9 0h2.2v7h-2.2Zm3.9 0H23v7h-2.200Z" fill="#c2b088"/><circle cx="18" cy="6" r="3.600" fill="#e0b655"/></svg><span>Areopagus</span></div>
     <button id="project"><b>Choose a project folder</b><span></span></button>
-    <button id="new" class="go">New review</button>
+    <button id="continue" class="go">Continue project</button>
+    <button id="new">New review</button>
     <nav id="runs" aria-label="Reviews in this project"></nav>
     <div id="tools"><button id="t-models" class="bare">Models</button><button id="t-accounts" class="bare">Check accounts</button><button id="t-engine" class="bare">Engine</button></div>
   </aside>
@@ -135,14 +136,48 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     #seats li{display:grid;grid-template-columns:14px minmax(0,1.25fr) minmax(0,1fr) auto;gap:8px 10px;align-items:center}
     #seats i{width:14px;height:14px;border-radius:50%}#seats input{grid-column:2/-1}#seats button{padding:6px 10px;font-size:14px}
     @media(max-width:460px){#seats li{grid-template-columns:14px minmax(0,1fr) auto}#seats li>select:nth-of-type(2){grid-column:2/-1}#seats button{grid-row:1;grid-column:3}}
-    details{border-top:1px solid var(--line);padding-top:6px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:15px}details[open]{display:grid;gap:14px}
+    details{border-top:1px solid var(--line);padding-top:6px}summary::before{content:"+";width:1.2em;color:var(--stone);font-weight:600}details[open]>summary::before{content:"\2212"}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:15px}details[open]{display:grid;gap:14px}
     #foot{position:sticky;bottom:0;background:var(--deep);margin:auto calc(-1*clamp(16px,3vw,32px)) 0;padding:12px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
     #foot p{flex:1 1 300px}
     @media(max-width:1060px){#form{grid-template-columns:minmax(0,1fr)}}
     </style>
+    <style>
+    #pick{padding:22px clamp(16px,3vw,32px) 0;flex:1;display:flex;flex-direction:column}
+    #pick h1{font-size:clamp(25px,3vw,34px);margin-bottom:4px}
+    #found{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:24px 40px;margin:20px 0 28px;align-items:start}
+    #lists{display:grid;gap:22px}#lists h2{font-size:18px;margin-bottom:2px}
+    #lists ul{list-style:none;margin:8px 0 0;padding:0}
+    #lists li label{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 12px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+    #lists li b{font-weight:500;overflow-wrap:anywhere}#lists li small{grid-column:2/-1;font-size:14px;color:var(--soft);overflow-wrap:anywhere}#lists time{font-size:14px;color:var(--soft);white-space:nowrap}
+    #lists input{grid-row:span 2}#lists details{border-top:0;display:block}
+    #plan{display:grid;gap:18px;position:sticky;top:16px}
+    #plan ol{margin:0;padding-left:1.3em;display:grid;gap:7px}
+    #unfinished{background:var(--rise);border-radius:8px;padding:12px 16px;margin-top:16px}
+    #pickfoot{position:sticky;bottom:0;background:var(--deep);margin:auto calc(-1*clamp(16px,3vw,32px)) 0;padding:12px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}#pickfoot p{flex:1 1 280px}
+    @media(max-width:1060px){#found{grid-template-columns:minmax(0,1fr)}#plan{position:static;order:-1}}
+    </style>
+    <section id="pick" hidden>
+      <h1 class="title">Pick up where you left off</h1>
+      <p id="p-facts" class="soft"></p>
+      <div id="unfinished" class="row" hidden></div>
+      <div id="found">
+        <div id="lists"></div>
+        <div id="plan">
+          <label><b>What should they work on? (optional)</b><textarea id="p-goal" rows="4" placeholder="Leave it empty and they read the handovers first, then ask you which step to do."></textarea></label>
+          <label class="check"><input id="p-folder" type="checkbox" checked><span>Let the Claude and Codex members open other files in this folder<br><span class="soft small">Read-only. They need it for figures and PDFs, and to look up older versions.</span></span></label>
+          <div><span class="cap">What happens</span><ol class="small">
+            <li>They agree on where the project stands and what is still open.</li>
+            <li>They do the next step you named, or ask you which one to do.</li>
+            <li>They write a handover, so the next session starts from it.</li></ol></div>
+          <p class="soft small">Your project files are never changed. The result says what to replace and where.</p>
+        </div>
+      </div>
+      <div id="pickfoot"><p id="p-size" class="small"></p><button id="p-setup">Change the setup</button><button id="p-go" class="go">Preview and start</button></div>
+    </section>
+
     <section id="compose" hidden>
       <h1 class="title">Put a question to the council</h1>
-      <p class="soft">Every member gets the same task and files. They work apart, judge blind, and ask you when they split.</p>
+      <p id="f-lead" class="soft"></p>
       <div id="form">
         <div>
           <label><b>Name</b><input id="f-title" autocomplete="off"></label>
@@ -383,7 +418,7 @@ class Engine {
 const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
 const SAMPLE = {
   hello: {
-    recent: [], max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
+    protocol: 3, recent: [], max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
     checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
     choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]], gemini: [["Gemini 4 Neon", "gemini-4-neon"], ["Gemini 4 Carbon", "gemini-4-carbon"]] },
     efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"], gemini_effort: ["", "low", "medium", "high", "xhigh"] },
@@ -418,6 +453,15 @@ const SAMPLE = {
       replies: [["s1.draft.claude", "claude", "independent draft"], ["s1.draft.codex", "codex", "independent draft"], ["s1.review.claude", "claude", "blind review of the versions"], ["s1.review.codex", "codex", "blind review of the versions"], ["s1.merge", "claude", "merge into one final"], ["s1.check", "codex", "check of the merged final"], ["s1.respond", "claude", "answer to objections"]].map(([key, name, l]) => ({ key, name, file: key, label: "Stage 1 Shortlist: " + l, model: NAMES[name], tokens_out: 900 })),
     },
   },
+  scan: (() => {
+    const f = (file, when, size, why, tick, o = {}) => ({ file, when: when + ":00", size, chars: size, why, tick, ...o });
+    return {
+      name: ROOT, count: 64, found: true, unreadable: 18, more: { rest: 0, older: 0 }, unfinished: [], last: { file: "Revision_D/Handover.md", when: "2026-12-20T18:12:00" },
+      handovers: [f("Revision_D/Handover.md", "2026-12-20T18:12", 6200, "Handover or status note", true), f("Decisions.md", "2026-12-19T11:40", 9100, "Decisions, plan, review or notes", true)],
+      results: [], latest: [f("Roof_garden_plan_RevD.md", "2026-12-20T17:55", 48200, "Latest version", true), f("Budget.csv", "2026-12-18T10:05", 3900, "Latest version", true)],
+      rest: [f("inputs/Building_rules.md", "2026-10-02T09:00", 22000, "", false)], older: [f("Roof_garden_plan_RevC.md", "2026-12-14T16:20", 45100, "", false, { newer: "Roof_garden_plan_RevD.md" }), f("archive/First_ideas.md", "2026-09-11T14:00", 8000, "", false)],
+    };
+  })(),
   file: "## Shortlist\n\n1. **The Margin Notes.** People who write in books will feel at home.\n2. **Chapter and Worse.** Friendly, a little rude, easy to remember.\n3. **Second Shelf.** For the books everyone means to read.\n\nThe quickest test: put all three on the sign-up sheet and count the ticks.",
 };
 const sampleEngine = {
@@ -427,6 +471,8 @@ const sampleEngine = {
     if (cmd === "open") return { root: ROOT, name: ROOT, runs: runs(), profiles: [] };
     if (cmd === "runs") return runs();
     if (cmd === "run") return { ...SAMPLE.runs[a.folder], folder: a.folder };
+    if (cmd === "scan") return SAMPLE.scan;
+    if (cmd === "continue") return { config: { ...SAMPLE.hello.defaults, continuing: true, title: a.goal.split("\n")[0].slice(0, 57) || "Continue Sample project", brief: "Continue this project from where it was left.\n\n" + a.goal, files: a.files, folder: a.folder, template: "Custom", criteria: "Builds on the latest versions and settled decisions instead of starting over.", stages: "Where it stands (quick): What is finished, decided and open, with two or three possible next steps.\nNext step: Do the step the owner named or chose, completely.\nHandover (quick): What the next session needs to start from." } };
     if (cmd === "file") return a.name === "Final.md" ? SAMPLE.file : "The sample does not include this reply.";
     if (cmd === "models" && !a.save) return SAMPLE.hello.models;
     if (cmd === "estimate") {
@@ -453,7 +499,7 @@ const asks = f => S.ask && S.ask.folder === f;
 
 function show(view) {
   S.view = view;
-  for (const v of ["run", "compose", "gate"]) $(v).hidden = v !== view;
+  for (const v of ["run", "pick", "compose", "gate"]) $(v).hidden = v !== view;
   $("side").hidden = false;
   renderRuns();
 }
@@ -484,9 +530,9 @@ async function openProject(root) {
 async function chooseProject() {
   if (engine.sample) return toast("This is a sample. Choose your own folders in the installed app.");
   const input = h("input", { id: "d-root", placeholder: "or paste a folder path", value: "" });
-  const go = guard(async path => { if (!path) return; await openProject(path); $("dlg").close(); await loadConfig(freshConfig()); show("compose"); });
+  const go = guard(async path => { if (!path) return; path = path.replace(/^"|"$/g, ""); await openProject(path); $("dlg").close(); await loadConfig(freshConfig()); await continueView(true); });
   dialog("Choose a project folder", [
-    h("p", { class: "soft", text: "Files are shared only from inside this folder. Reviews are saved in its Team_Reviews folder." }),
+    h("p", { class: "soft", text: "They look for the latest work and handovers in it. Files are shared only from inside this folder, and reviews are saved in its Team_Reviews folder." }),
     engine.hello.recent.length ? h("div", { class: "chips" }, engine.hello.recent.slice(0, 8).map(r => h("button", { type: "button", title: r, text: r.split(/[\\/]/).pop(), onclick: () => go(r) }))) : null,
     h("label", {}, h("b", { text: "Folder" }), input),
   ], [
@@ -544,6 +590,46 @@ function previewDialog(d, title, go, label) {
     const r = await go(more ? Number(more.value) || 0 : 0);
     $("dlg").close(); await refreshRuns(); await openRun(r.folder); if (r.queued) toast("Added to the queue.");
   }));
+}
+
+// ---------- continue a project ----------
+const KB = n => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const base = f => f.split("/").pop(), place = f => f.split("/").slice(0, -1).join("/");
+function pickSize() {
+  const all = [...$("lists").querySelectorAll("input:checked")], n = all.length, chars = all.reduce((t, x) => t + Number(x.dataset.chars), 0), over = chars > 290000;
+  $("p-size").className = "small" + (over ? " bad" : "");
+  $("p-size").textContent = `${n} file${n === 1 ? "" : "s"} ticked, about ${Math.ceil(chars / 1000).toLocaleString()} thousand characters of 300.${over ? " Untick some before you start." : " Nothing is sent until you confirm the preview."}`;
+}
+function fileRow(f) {
+  const from = place(f.file) && !f.file.startsWith("Team_Reviews/") ? `in ${place(f.file)}` : "";
+  const why = [[f.why, from].filter(Boolean).join(", ").replace(/^in /, "In "), f.note, f.newer && !f.note && `Newer version: ${base(f.newer)}`].filter(Boolean).join(". ");
+  return h("li", {}, h("label", {}, h("input", { type: "checkbox", value: f.file, checked: f.tick, "data-chars": f.chars || f.size, onchange: pickSize }), h("b", { text: base(f.file), title: f.file }), h("time", { text: when(f.when) }), h("small", { text: why || KB(f.size) })));
+}
+async function continueView(auto) {
+  if (engine.hello.protocol < 3) {
+    show("compose");
+    return dialog("Update the engine to continue projects", [h("p", { text: "This app is newer than the engine it runs. Put the new engine files in this folder, replacing the old ones, then close and reopen the app:" }), h("pre", { style: "flex:none;min-height:0", text: engine.hello.engine }), h("p", { class: "soft", text: "Everything else still works." })], null);
+  }
+  if (!S.root) return chooseProject();
+  if (!auto) toast("Looking for the latest work and handovers.");
+  const d = await call("scan", { root: S.root });
+  $("toast").hidden = true;
+  if (!d.found && auto) return show("compose");
+  $("p-facts").textContent = d.last ? `${d.name}: ${d.count.toLocaleString()} files. Last change ${when(d.last.when)}, ${d.last.file}.` : "This folder has no files yet.";
+  const section = (title, note, items) => (items.length ? h("section", {}, h("h2", { text: title }), h("p", { class: "soft small", text: note }), h("ul", {}, items.map(fileRow))) : null);
+  const fold = (title, items, more) => (items.length ? h("details", {}, h("summary", { text: `${title} (${items.length + more})` }), h("ul", {}, items.map(fileRow)), more ? h("p", { class: "soft small", text: `${more} more are not shown. The council still sees their names.` }) : null) : null);
+  put($("lists"), section("Handovers and records", "Where people or agents wrote down the state of the project.", d.handovers), section("Earlier council results", "Newest first.", d.results), section("Latest work", "The newest version of each document changed recently.", d.latest),
+    fold("Other current files", d.rest, d.more.rest), fold("Older versions and archive", d.older, d.more.older), d.unreadable ? h("p", { class: "soft small", text: `${d.unreadable} figures, PDFs or other files are listed for the council by name.` }) : null);
+  const u = d.unfinished.filter(x => x.peer && !S.waiting.includes(x.folder))[0];
+  $("unfinished").hidden = !u;
+  if (u) put($("unfinished"), h("span", { class: "grow", text: `“${u.title}” was not finished.` }), h("button", { text: "Open it", onclick: guard(() => openRun(u.folder)) }));
+  pickSize(); show("pick");
+}
+async function continueConfig() {
+  const files = [...$("lists").querySelectorAll("input:checked")].map(x => x.value);
+  const d = await call("continue", { root: S.root, files, goal: $("p-goal").value, folder: $("p-folder").checked });
+  const keep = S.config.continuing ? S.config : engine.hello.defaults; // a council chosen on the setup page stays
+  await loadConfig({ ...d.config, members: keep.members, quality: keep.quality, checkpoints: keep.checkpoints, wait: keep.wait, budget: keep.budget });
 }
 
 // ---------- set up a review ----------
@@ -606,6 +692,9 @@ async function loadConfig(c) {
   for (const k of [...TEXTS, ...NUM, "checkpoints"]) $("f-" + k).value = S.config[k];
   renderLead([]);
   for (const k of TICK) $("f-" + k).checked = S.config[k];
+  $("f-lead").textContent = S.config.continuing
+    ? "This continues the project. Every member gets a map of the folder and the files below, and builds on the latest work."
+    : "Every member gets the same task and files. They work apart, judge blind, and ask you when they split.";
   renderCouncil(); renderChips(); renderFiles(); renderProfiles(); changed();
 }
 function readConfig() {
@@ -781,7 +870,7 @@ function renderBallot() {
     h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
     a.until ? h("p", { class: "small", style: "margin-top:12px", text: `Without an answer by ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, the recommended option is used.` }) : null);
 }
-const DOCS = { "Final.md": "Result", "Recommendation.md": "Result", "All_Stages.md": "All stages", "Decisions.md": "How it was decided", "Open_Questions.md": "Open questions" };
+const DOCS = { "Final.md": "Result", "Handover.md": "Handover", "Recommendation.md": "Result", "All_Stages.md": "All stages", "Decisions.md": "How it was decided", "Open_Questions.md": "Open questions" };
 let sheetTurn = 0;
 async function renderSheet() {
   const r = S.run, mine = ++sheetTurn;
@@ -829,6 +918,7 @@ function onEvent(m) {
 // ---------- start ----------
 function gate(title, body, buttons) { put($("gate"), h("h1", { class: "title", text: title }), ...body, h("div", { class: "row" }, buttons)); show("gate"); }
 async function connect(state = {}) {
+  if (state.goal) $("p-goal").value = state.goal;
   const folder = store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
   if (!folder) return engineSettings("");
   gate("Waking the council", [h("p", { class: "soft", text: "Starting the engine on this computer." })], []);
@@ -841,7 +931,9 @@ async function connect(state = {}) {
   if (root) try { await openProject(root); } catch (e) { toast(e.message); }
   await loadConfig(draft && draft.root === S.root ? draft.config : freshConfig());
   const first = S.runs.find(r => r.folder === state.folder) || S.runs.find(r => r.status === "waiting");
-  if (first && (state.view === "run" || !state.view)) await openRun(first.folder); else show("compose");
+  if (first && (state.view === "run" || !state.view)) await openRun(first.folder);
+  else if (S.root && engine.hello.protocol >= 3 && !(draft?.root === S.root && draft.config?.brief?.trim())) await continueView(true);
+  else show("compose");
 }
 function engineSettings(problem) {
   const f = h("input", { id: "g-engine", value: store.get("engine") || ENGINE_DEFAULT }), p = h("input", { id: "g-python", value: store.get("python"), placeholder: "found automatically" });
@@ -895,6 +987,9 @@ async function boot(state = {}) {
 
 {
   $("project").onclick = guard(chooseProject);
+  $("continue").onclick = guard(() => continueView());
+  $("p-setup").onclick = guard(async () => { await continueConfig(); show("compose"); });
+  $("p-go").onclick = guard(async () => { await continueConfig(); await previewStart(); });
   $("new").onclick = guard(async () => { if (!S.config) return; 
     const clear = async () => { await loadConfig(freshConfig()); show("compose"); };
     if (S.view !== "compose") return show("compose");
@@ -912,7 +1007,7 @@ async function boot(state = {}) {
   $("form").addEventListener("change", e => { if (e.target.id !== "f-path") changed(); });
   const hillSize = new ResizeObserver(drawHill); hillSize.observe($("hill"));
   const hot = window.claude?.hot;
-  hot?.snapshot?.(() => ({ view: S.view, root: engine?.sample ? "" : S.root, folder: S.run?.folder || "" }));
+  hot?.snapshot?.(() => ({ goal: $("p-goal").value, view: S.view, root: engine?.sample ? "" : S.root, folder: S.run?.folder || "" }));
   const go = d => boot(d || {}).catch(e => toast(e.message));
   if (hot?.ready) hot.ready(go); else go(hot?.data);
 }

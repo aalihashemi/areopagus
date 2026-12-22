@@ -44,6 +44,14 @@ RULES = (
     "inside the deliverable. Where the owner has not answered a question, proceed with the recommended "
     "option and say so."
 )
+CONTINUE_RULE = (
+    "This project is already under way. The materials open with a map of the project folder, followed by handovers, the "
+    "latest work and earlier council results. Build on them. Read the newest handover first, then the newest version of "
+    "each document. Where a handover and a newer file disagree, trust the file and say so. Do not start over, do not reopen "
+    "a decision that has a recorded reason unless you give new evidence, and do not work from files the map lists as older. "
+    "An earlier council result is a proposal until a project file contains it. Handovers tell you what was open; the owner's "
+    "task and answers decide what to do. Name the source file for every statement about the project's state."
+)
 EVIDENCE_RULE = (
     "\nEvidence rule: for every MUST-FIX, quote the exact passage it concerns and give the evidence that it is wrong "
     "or missing: a short quote from the materials with the document name, or the precise requirement of the task "
@@ -110,6 +118,7 @@ def validate(c):
     require(len(drafting(members)) >= 2, "At least two members must draft, so there is something to compare.")
     require(c["editor"] in (*AGENTS, *ids, "auto"), "Unknown lead.")
     require(all(type(c[k]) == bool for k in ("web", "folder", "native", "early")), "Check the settings.")
+    require(type(c.get("continuing", False)) == bool, "Check the settings.")
     require(len(c["criteria"]) < 4000 and len(c["brief"]) < 40000, "Shorten the brief or quality criteria.")
     require(c["template"] in T.TEMPLATES or c["template"] == "Custom", "Unknown template.")
     require(
@@ -142,6 +151,8 @@ def recipients(c):
             "type /config and switch off Enable Telemetry. Do this before sending confidential work."
             + (" It never gets folder or web access." if c["folder"] or c["web"] else "")
         )
+    if c.get("continuing"):
+        out.append("Every member also gets the names and dates of the files in this project folder.")
     return out
 
 
@@ -190,7 +201,12 @@ def prepare(root, c):
     require(
         len(c["files"]) <= 40 and len(set(c["files"])) == len(c["files"]), "Choose at most 40 distinct files."
     )
-    text = "\n\n".join("DOCUMENT  " + rel + "\n" + T.source(root, rel) for rel in c["files"])
+    parts = ["DOCUMENT  " + rel + "\n" + T.source(root, rel) for rel in c["files"]]
+    if c.get("continuing"):
+        import scan
+
+        parts.insert(0, scan.project_map(root))
+    text = "\n\n".join(parts)
     require(len(text) + len(c["brief"]) < 300000, "Select fewer excerpts. Limit is about 300,000 characters.")
     return stages, text
 
@@ -557,7 +573,12 @@ class Run:
         parts = []
         if read:
             parts.append(
-                "You may read files in the project folder to check facts. Use tools only to read. Do not open anything under Team_Reviews. Name the files you rely on."
+                (
+                    "You may open any file on the project map when you need more than the text below, such as figures, data or an earlier version. "
+                    if self.c.get("continuing")
+                    else "You may read files in the project folder to check facts. "
+                )
+                + "Use tools only to read. Do not open anything under Team_Reviews. Name the files you rely on."
             )
         else:
             parts.append("Use only the supplied material and the files' text below. Do not read other files.")
@@ -596,6 +617,8 @@ class Run:
             self.scope(name),
             RULES,
         ]
+        if self.c.get("continuing"):
+            head.append(CONTINUE_RULE)
         context = []
         if self.notes:
             context.append("OWNER NOTES\n" + "\n\n".join(self.notes))
@@ -1171,7 +1194,16 @@ class Run:
                 ended_at = k
                 self.log(f"Finished after stage {k+1} at your request.")
                 break
-        T.write(self.folder / "Final.md", self.finals[-1][1] + "\n")
+        work = self.finals[-1]
+        if (
+            self.c.get("continuing")
+            and len(self.finals) > 1
+            and re.match(r"(?i)hand[ -]?(over|off)\b", work[0])
+        ):
+            # the handover is for the next session; the result is what the stage before it delivered
+            T.write(self.folder / "Handover.md", f"# Handover: {self.c['title']}\n\n{work[1]}\n")
+            work = self.finals[-2]
+        T.write(self.folder / "Final.md", work[1] + "\n")
         if len(self.finals) > 1:
             T.write(
                 self.folder / "All_Stages.md",
@@ -1257,6 +1289,7 @@ def summary(folder):
     for name, head in (
         ("Open_Questions.md", "OPEN QUESTIONS"),
         ("Final.md", "FINAL RESULT"),
+        ("Handover.md", "HANDOVER FOR THE NEXT SESSION"),
         ("Decisions.md", "HOW IT WAS DECIDED"),
     ):
         f = folder / name

@@ -66,6 +66,14 @@ TEMPLATES = {
         "Specification: The complete next-version specification for the chosen concept: features, requirements, design or hardware changes, risks, test plan and milestones.",
     ),
 }
+# Continuing a project that is already under way: first agree on where it stands, then do the next step, then leave
+# a handover that the next session starts from.
+CONTINUE = dict(
+    criteria="Builds on the latest versions and settled decisions instead of starting over. Names the source file behind every statement about the project's state. Points out conflicts between handovers, decisions and files. Completes the chosen step, ready to use. No invented facts.",
+    stages="Where it stands (quick): From the newest handover, the latest files and earlier council results: what is finished, what was decided and why, which file is the current version of each document, what is still open, and every conflict between them, each with its source file. Then two or three possible next steps with one recommended. If the task does not already name the next step, ask the owner which one to do.\n"
+    "Next step: Do the next step that the owner named or chose, completely. Where it changes existing text, give the full replacement text and say exactly which file and section it replaces.\n"
+    "Handover (quick): A handover for the next session that someone new could start from: what was done now, the current version of each document, decisions with their reasons, what is still open, changes the owner still has to put into the project files, and the exact next step.",
+)
 PEER_KEYS = dict(
     template="General",
     stages=TEMPLATES["General"]["stages"],
@@ -78,6 +86,7 @@ PEER_KEYS = dict(
     claude_model="",  # turn modes and older reviews; blank uses the Models setting
     codex_model="",
     members=[],  # see council()
+    continuing=False,  # continue an existing project: adds the project map, see scan.py
 )
 
 # A council has two to five members. Each one drafts and votes, or only reviews and advises. Reviews saved
@@ -288,6 +297,9 @@ def describe(c, seq):
     )
 
 
+SECRET_NAME = re.compile(r"(?i)(secrets?|credential|token|auth\.json|private.key|password|^id_rsa)")
+
+
 def source(root, rel):
     require(
         isinstance(rel, str) and rel and not Path(rel).is_absolute() and ".." not in Path(rel).parts,
@@ -299,8 +311,7 @@ def source(root, rel):
         "Choose a supported file in the project.",
     )
     require(
-        not any(x.startswith(".") for x in Path(rel).parts)
-        and not re.search(r"(?i)(secrets?|credential|token|auth\.json|private.key|password|^id_rsa)", p.name),
+        not any(x.startswith(".") for x in Path(rel).parts) and not SECRET_NAME.search(p.name),
         "Skip credentials, hidden files and secrets.",
     )
     require(p.stat().st_size < 16_000_000, "Select a smaller file.")

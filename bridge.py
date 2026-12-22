@@ -15,9 +15,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import team as T
 import peer as P
+import scan
 from team import clients, Stop, require
 
-PROTOCOL = 2
+PROTOCOL = 3
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -87,7 +88,7 @@ class Bridge:
             cmd = str(q.pop("cmd", ""))
             fn = getattr(self, "do_" + cmd, None) if re.fullmatch(r"[a-z_]{2,30}", cmd) else None
             require(fn, "Unknown command.")
-            if cmd in ("pick", "accounts"):  # these wait on a person or on the clients
+            if cmd in ("pick", "accounts", "scan"):  # these wait on a person, the clients or a large folder
                 threading.Thread(target=self.reply, args=(rid, fn, q), daemon=True).start()
             else:
                 self.reply(rid, fn, q)
@@ -191,6 +192,15 @@ class Bridge:
         return dict(
             root=str(root), name=root.name, runs=self.do_runs(str(root)), profiles=self.profiles(root)
         )
+
+    def do_scan(self, root):
+        """What a council would continue from. Reads this project on this computer only."""
+        root = self.root(root)
+        self.recent(str(root))
+        return scan.report(root)
+
+    def do_continue(self, root, files, goal="", folder=True):
+        return dict(config=scan.settings(self.root(root), files, goal, folder))
 
     def profiles(self, root):
         store = root / "Team_Reviews"
@@ -540,7 +550,14 @@ class Bridge:
         return self.peer_info(folder) if P.is_peer(raw) else self.turn_info(folder)
 
     def files(self, folder):
-        order = ["Final.md", "Recommendation.md", "All_Stages.md", "Decisions.md", "Open_Questions.md"]
+        order = [
+            "Final.md",
+            "Handover.md",
+            "Recommendation.md",
+            "All_Stages.md",
+            "Decisions.md",
+            "Open_Questions.md",
+        ]
         have = [n for n in order if (folder / n).is_file()]
         return have + sorted(p.name for p in folder.glob("Stage_*_Result.md"))
 

@@ -1,6 +1,6 @@
 """Offline regression checks with synthetic replies. No model calls, no network, no sign-in needed."""
 
-import sys, json, uuid, tempfile, zipfile, threading, unittest, subprocess, shutil, os, re
+import sys, json, uuid, tempfile, zipfile, threading, unittest, subprocess, shutil, os, re, time
 from pathlib import Path
 from unittest import mock
 
@@ -1076,6 +1076,174 @@ else:
             self.assertLessEqual(w.winfo_reqheight(), 813)
         finally:
             w.destroy()
+
+    # ---------- Continuing a project ----------
+    def oldproject(self):
+        """A project folder as people and agents leave it: revisions, an archive, handovers under several names."""
+        root = self.root / "Garden sensor"
+        now = time.time()
+        for name, days, body in (
+            ("Handoff_2026-12-01.md", 30, "# Handoff\nold state"),
+            ("Codex_Review_19/HANDOFF.md", 3, "# Handoff\nReview done. Next: revision D."),
+            ("Revision_D/Handover.md", 1, "# Handover\nRevision D is current. Next step: power budget."),
+            ("Revision_D/Where_we_stopped.txt", 1.1, "Next steps for the enclosure\n- test the lid"),
+            ("Design_RevC.md", 9, "design c"),
+            ("Design_RevD.md", 1.2, "design d é"),
+            ("inputs/D1_sensor.md", 60, "first reference"),
+            ("inputs/D2_sensor.md", 60, "second reference"),
+            ("Decisions.md", 2, "# Decisions\nCoin cell chosen because of size."),
+            ("archive/Design_RevD.md", 0.5, "an archived copy that was touched last"),
+            ("tools/build.py", 1, "print(1)"),
+            ("figures/lid.png", 1, "not text"),
+            ("api_token.txt", 1, "hidden"),
+            (".git/config", 0.1, "x"),
+            ("node_modules/a/README.md", 0.1, "x"),
+        ):
+            p = root / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf8")
+            os.utime(p, (now - days * 86400,) * 2)
+        with zipfile.ZipFile(root / "Design_RevD.docx", "w") as z:
+            z.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>design d</w:t></w:r></w:p></w:document>',
+            )
+        os.utime(root / "Design_RevD.docx", (now - 1.2 * 86400,) * 2)
+        return root
+
+    def test_scan_finds_where_a_project_was_left(self):
+        import scan
+
+        root = self.oldproject()
+        s = scan.report(root)
+        ticked = [f["file"] for k in ("results", "handovers", "latest") for f in s[k] if f["tick"]]
+        self.assertEqual(
+            ticked,
+            ["Revision_D/Handover.md", "Revision_D/Where_we_stopped.txt", "Decisions.md", "Design_RevD.md"],
+        )
+        older = {f["file"]: f for f in s["older"]}
+        self.assertEqual(older["Codex_Review_19/HANDOFF.md"]["newer"], "Revision_D/Handover.md")
+        self.assertIn("Design_RevC.md", older)
+        self.assertIn("archive/Design_RevD.md", older)  # archived, although it was touched last
+        self.assertIn("same document", older["Design_RevD.docx"]["note"])
+        self.assertEqual(
+            {f["file"] for f in s["rest"]} & {"inputs/D1_sensor.md", "inputs/D2_sensor.md"},
+            {"inputs/D1_sensor.md", "inputs/D2_sensor.md"},
+        )
+        everything = json.dumps(s)
+        for hidden in ("api_token", ".git", "node_modules"):
+            self.assertNotIn(hidden, everything)
+        self.assertTrue(s["found"])
+        self.assertEqual(s["last"]["file"], "tools/build.py")  # not the archived copy
+        m = scan.project_map(root)
+        self.assertLess(m.index("Revision_D/Handover.md"), m.index("Older versions"))
+        self.assertGreater(m.index("Design_RevC.md"), m.index("Older versions"))
+        self.assertIn("figures/lid.png", m)
+        self.assertNotIn("api_token", m)
+        self.assertEqual(m, scan.project_map(root))
+        empty = self.root / "Empty"
+        empty.mkdir()
+        self.assertFalse(scan.report(empty)["found"])
+
+    def test_continue_from_the_window(self):
+        try:
+            import tkinter as tk, desk
+
+            w = tk.Tk()
+        except Exception:
+            self.skipTest("No display")
+        w.withdraw()
+        try:
+            with mock.patch.object(desk.Desk, "startup", lambda d: d.fill(t.defaults(), self.root, None)):
+                d = desk.Desk(w)
+            root = self.oldproject()
+            d.continue_from(root)
+            c1 = d.current()
+            self.assertTrue(c1["continuing"] and c1["folder"])
+            self.assertEqual(c1["files"][0], "Revision_D/Handover.md")
+            self.assertIn("Found 4 files", d.status["text"])
+            self.assertIn("PROJECT MAP", P.prepare(root, c1)[1])
+            w.update_idletasks()
+            self.assertLessEqual(w.winfo_reqwidth(), 1050)
+            self.assertLessEqual(w.winfo_reqheight(), 813)
+        finally:
+            w.destroy()
+
+    def test_version_families(self):
+        import scan
+
+        same = (
+            "Claims_v2.md",
+            "Claims v3 final.md",
+            "claims_2026-12-20.md",
+            "Claims (1).md",
+            "Claims_RevB.md",
+            "sub/Claims - Copy.md",
+        )
+        self.assertEqual({scan.family(x) for x in same}, {"claims"})
+        for a, b in (
+            ("D1_x.md", "D2_x.md"),
+            ("Section 1.md", "Section 2.md"),
+            ("a/README.md", "b/README.md"),
+        ):
+            self.assertNotEqual(scan.family(a), scan.family(b))
+        self.assertEqual(scan.family("Run_A/README.md"), scan.family("Run_A/README.md"))
+
+    def test_continue_a_project_and_leave_a_handover(self):
+        root = self.oldproject()
+        b, call, wait, out = self.bridge(
+            self.peerfake(ask_q=dict(REVIEW="1. Which step? A) power (recommended) B) lid"))
+        )
+        self.addCleanup(b.shutdown)
+        root = str(root)
+        s = call("scan", root=root)
+        files = [f["file"] for k in ("results", "handovers", "latest") for f in s[k] if f["tick"]]
+        c1 = call("continue", root=root, files=files, goal="")["config"]
+        c1 |= dict(quality="Standard", members=[])
+        self.assertTrue(c1["continuing"] and c1["folder"])
+        self.assertIn("has not named a next step", c1["brief"])
+        shown = call("preview", root=root, config=c1)
+        self.assertIn("PROJECT MAP", shown["content"])
+        self.assertIn("names and dates of the files", " ".join(shown["warnings"]))
+        folder = call("start", root=root, config=c1, token=shown["token"])["folder"]
+        # with no step named, the first stage ends in a question for the owner
+        n = 0
+        while True:
+            m = wait(lambda m: m.get("event") in ("ask", "done"), n)
+            n = out.lines.index(m) + 1
+            if m["event"] == "done":
+                break
+            call(
+                "answer",
+                key=m["key"],
+                choice=m["recommended"],
+                comment="Do the power budget" if m["key"] == "s1.owner0" else "",
+            )
+        self.assertIsNone(m["error"])
+        first = self.pcalls[0]
+        self.assertIn("already under way", first["task"])
+        self.assertIn("open any file on the project map", first["task"])
+        self.assertIn("Next step: power budget", first["task"])
+        self.assertEqual(first["kw"]["root"], Path(root).resolve())
+        self.assertIn("Do the power budget", self.pcalls[-1]["task"])
+        info = call("run", folder=folder)
+        self.assertEqual(info["files"][:2], ["Final.md", "Handover.md"])
+        stage = lambda i: call("file", folder=folder, name=f"Stage_{i}_Result.md").split("\n\n", 1)[1]
+        self.assertEqual(call("file", folder=folder, name="Final.md"), stage(2))
+        self.assertIn(stage(3).strip(), call("file", folder=folder, name="Handover.md"))
+        # the next session starts from that handover
+        again = call("scan", root=root)
+        self.assertEqual(
+            [(Path(f["file"]).name, f["tick"]) for f in again["results"][:2]],
+            [("Handover.md", True), ("Final.md", True)],
+        )
+        named = call(
+            "continue", root=root, files=files, goal="Finish the lid\nwith two screws", folder=False
+        )["config"]
+        self.assertEqual((named["title"], named["folder"]), ("Finish the lid", False))
+        self.assertIn("with two screws", named["brief"])
+        with self.assertRaises(t.Stop):
+            call("continue", root=root, files=[], folder=False)
 
     # ---------- Desktop app bridge ----------
     def bridge(self, fake):

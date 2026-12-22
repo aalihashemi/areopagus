@@ -9,6 +9,7 @@ from tkinter.scrolledtext import ScrolledText
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import team as T
 import peer as P
+import scan
 from team import clients, require
 
 NAVY = "#152b42"
@@ -178,13 +179,14 @@ class Desk:
         label(head, "CLAUDE + CODEX", 9, True, "#9eb8cb", NAVY).pack(side="left")
         for cap, fn in (
             ("New project", self.new),
+            ("Continue", self.continue_ui),
             ("Open profile", self.openprof),
             ("Check accounts", self.check),
             ("Models", self.models),
         ):
             b = self.action(head, cap, fn)
             b.pack(side="right", padx=(0, 10))
-            if cap in ("New project", "Open profile"):
+            if cap in ("New project", "Continue", "Open profile"):
                 self.always.append(b)
         footer = panel(w, BG)
         footer.pack(side="bottom", fill="x", padx=18, pady=12)
@@ -593,6 +595,26 @@ class Desk:
         if dest:
             self.fill(T.defaults() | {"title": Path(dest).name}, Path(dest).resolve(), None)
 
+    def continue_ui(self):
+        """Open a project folder and set up a review that continues from its latest work and handovers."""
+        if not self.discard():
+            return
+        dest = filedialog.askdirectory(
+            title="Choose the project folder to continue", initialdir=str(self.root or T.HOME.parent)
+        )
+        if dest:
+            self.continue_from(Path(dest).resolve())
+
+    def continue_from(self, root):
+        found = scan.scan(root)
+        files = [f["file"] for k in ("results", "handovers", "latest") for f in found[k] if f.get("tick")]
+        self.fill(scan.settings(root, files), root, None)
+        self.status["text"] = (
+            f"Found {len(files)} files to continue from. Check the list, add your goal to the task, then Preview & run."
+            if files
+            else "No handover or recent work found. Add the files to start from."
+        )
+
     def pickroot(self):
         dest = filedialog.askdirectory(initialdir=str(self.root or T.HOME.parent))
         if not dest:
@@ -604,7 +626,9 @@ class Desk:
             "Switch project", "Keep the roles and brief? The current files and saved opening will be cleared."
         ):
             return
-        self.fill(self.current() | {"files": [], "seed": "", "title": root.name}, root, None)
+        self.fill(
+            self.current() | {"files": [], "seed": "", "title": root.name, "continuing": False}, root, None
+        )
 
     def files(self):
         self.list.delete(0, tk.END)
