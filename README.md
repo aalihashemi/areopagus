@@ -225,14 +225,14 @@ Each review is saved under `Team_Reviews/<run>` in the project folder:
 | `Owner_guidance.json` | Your comments during the review |
 | `Materials.md`, `Added_materials.md`, `status.json` | The input snapshot and run state, with hashes that detect edits |
 
-Runs can be resumed after any stop. Completed replies are never requested again.
+An incomplete reply or a dropped connection is asked for once more before a run stops. Runs can be resumed after any stop. Completed replies are never requested again.
 
 ## Access and privacy
 
 - By default the models see only the files you add. They run with no tools, no shell and no web access. **Continue a project** turns folder access on; you can untick it.
 - **Let Claude and Codex read the project folder** gives those members read-only access so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. On Windows, Areopagus tells Codex which of its sandboxes to use, because without one Codex refuses every command: your own choice from Codex's `config.toml`, or `unelevated`, which needs no administrator setup. Keep secrets out of that folder.
 - **Web access** lets members search and open public pages. Search words and addresses leave your machine, and a page can try to mislead a member, so leave it off for unpublished work unless they need public sources.
-- **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed.
+- **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed. The Antigravity CLI cuts a single message after about 190 KB without saying so, so Areopagus sends long requests in parts and checks that the end of every part arrived.
 - Google may use what you send through Antigravity to improve its products unless you turn that off: run `agy`, type `/config` and switch off **Enable Telemetry**. Do this before you send confidential work.
 - Materials and replies go to the companies of your council members under your own accounts. The preview names them and shows what is sent.
 - Treat model output as untrusted. Areopagus never edits your source files or runs model output.

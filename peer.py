@@ -28,6 +28,8 @@ PASTE_LIMIT = (
     300_000  # characters of project text in every request; members open longer selections themselves
 )
 MAX_FILES = 100
+RETRY_WAIT = 30  # seconds before a request that failed on the connection is sent once more
+OPEN_LIST = "FILES TO OPEN YOURSELF."
 CONTROL = (
     "final",
     "decision log",
@@ -258,7 +260,8 @@ def prepare_all(root, c):
             "Let the Claude and Codex members read the project folder, so they open the rest themselves, or remove some files.",
         )
         head.append(
-            "FILES TO OPEN YOURSELF. The owner chose these files too, but they are too long to include here. Open each one that your task "
+            OPEN_LIST
+            + " The owner chose these files too, but they are too long to include here. Open each one that your task "
             "depends on, in full and in parts if needed. Never judge them by their names.\n"
             + "\n".join(f"- {rel}  |  about {n // 1000 + 1} thousand characters" for rel, n in own)
         )
@@ -658,7 +661,13 @@ class Run:
             + "\n".join(f"- {x['text']}" for x in notes)
         ), len(notes)
 
-    def call(self, key, name, prompt, least=80, **options):
+    def pause(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            require(not self.cancel.is_set(), "Paused before the next request.")
+            time.sleep(0.1)
+
+    def call(self, key, name, prompt, least=80, again=False, **options):
         if key in self.done:
             return (self.folder / self.done[key]["file"]).read_text("utf8").strip()
         require(not self.cancel.is_set(), "Paused before the next request.")
@@ -685,12 +694,22 @@ class Run:
         extra = ({"root": self.root} if read else {}) | options
         try:
             raw, _, usage, model = self.service(name, prompt, self.folder, None, False, web, **extra)
-        except Stop:
-            if self.cancel.is_set() or not self.redo.is_set():
+        except Stop as e:
+            if self.cancel.is_set():
                 raise
-            self.redo.clear()
-            self.log("Restarting this step with your comment")
-            return self.call(key, name, template, least, **options)
+            if self.redo.is_set():
+                self.redo.clear()
+                self.log("Restarting this step with your comment")
+                return self.call(key, name, template, least, **options)
+            if again or not getattr(e, "retry", False):
+                raise
+            self.log(f"{e} Trying once more in {RETRY_WAIT} seconds")
+            self.pause(RETRY_WAIT)
+            return self.call(key, name, template, least, again=True, **options)
+        if clients.CUT_NOTE in (model or ""):
+            self.log(
+                f"Warning   •   Antigravity {clients.CUT_NOTE} with {self.name(name)}, so it may miss details"
+            )
         if clients.TOOL_NOTE in (model or ""):
             self.log(
                 f"Warning   •   {self.name(name)} {model[model.index(clients.TOOL_NOTE):]}, although its tools are blocked"
@@ -698,8 +717,15 @@ class Run:
         try:
             body = finish(raw, least)
         except Stop:
-            T.write(self.folder / f"Unfinished_{len(self.s['attempts']):02}.txt", raw or "")
-            raise
+            kept = f"Unfinished_{len(self.s['attempts']):02}.txt"
+            T.write(self.folder / kept, raw or "")
+            if not again:
+                self.log(f"The reply of {self.name(name)} is not complete. Asking once more")
+                return self.call(key, name, template, least, again=True, **options)
+            raise Stop(
+                f"The reply of {self.name(name)} was not complete, twice ({label(key, self.stages)}). Everything before it is saved. "
+                f"Press Resume to ask again. What it sent is in {kept}."
+            )
         fn = f"{used+1:02}_{filename(key)}_{name.title()}.md"
         T.write(self.folder / fn, body + "\n")
         r = dict(
@@ -837,14 +863,18 @@ class Run:
             )
         if k < 0 and self.access(name)[0] and not c.get("continuing"):
             context.append(self.map())
-        context.append(
-            "MATERIALS\n"
-            + (
-                self.text or "(none: only the task above and the files you open yourself)"
-                if self.access(name)[0]
-                else self.text or "(brief only)"
+        text = self.text
+        if self.access(name)[0]:
+            text = text or "(none: only the task above and the files you open yourself)"
+        else:  # this member cannot open files, so it is told not to try
+            text = re.sub(
+                re.escape(OPEN_LIST) + ".*",
+                "FILES YOU DO NOT GET. The owner chose these files too. Other members open them; you cannot, so do not try. Say where your view "
+                "depends on one of them.",
+                text,
+                count=1,
             )
-        )
+        context.append("MATERIALS\n" + (text or "(brief only)"))
         return "\n\n".join(
             ["\n".join(head)]
             + context

@@ -1,7 +1,7 @@
 """Runs the locally installed Claude Code and Codex CLIs. It never reads or stores credentials: each CLI uses
 whatever sign-in it already has. No service, token file access or global configuration changes."""
 
-import os, re, json, threading, subprocess, uuid, time, shutil
+import os, re, json, threading, subprocess, uuid, time, shutil, secrets
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -446,6 +446,39 @@ def check(names, log=print, models=None, wanted=None):
     return bins
 
 
+AGY_PART = 150_000  # bytes; the Antigravity CLI silently cuts one message after about 191,900
+CUT_NOTE = "shortened the conversation"
+
+
+def agy_parts(task):
+    """A long request as several messages of one conversation: (messages, codes). Every part but the last ends in a code
+    that the model must repeat, which proves that the end of that part arrived."""
+    data = task.encode("utf8")
+    if len(data) <= AGY_PART:
+        return [task], []
+    n = -(-len(data) // AGY_PART)
+    cuts = [0]
+    for i in range(1, n):  # even parts, so the instructions at the end stay together in the last one
+        at = i * len(data) // n
+        line = data.rfind(
+            b"\n", at - 20_000, at
+        )  # end a part at a line where possible, never inside a character
+        while line < 0 and data[at] & 0xC0 == 0x80:
+            at -= 1
+        cuts.append(line + 1 if line >= 0 else at)
+    parts = [data[a:b].decode("utf8") for a, b in zip(cuts, cuts[1:] + [len(data)])]
+    codes = [secrets.token_hex(4).upper() for _ in parts[:-1]]
+    out = [
+        f"PART {i+1} OF {n}. One request is sent in {n} parts because it is long. Read this part and keep it in mind for the last part. Do not start "
+        f"the work and use no tools. Reply with nothing but the code at the end of this part.\n\n{x}\n\nEND OF PART {i+1} OF {n}. The code is {code}."
+        for i, (x, code) in enumerate(zip(parts, codes))
+    ]
+    out.append(
+        f"PART {n} OF {n}, the last one. All parts together are one request. Now do the work it asks for.\n\n{parts[-1]}"
+    )
+    return out, codes
+
+
 def agy_home():
     """An empty folder for the Antigravity CLI to start in."""
     p = HERE / "client_state" / "gemini"
@@ -608,7 +641,7 @@ def command(name, binary, folder, session, native, web, model="", root=None, eff
     return a
 
 
-def decode(name, rc, out, err, native, session):
+def decode(name, rc, out, err, native, session, codes=()):
     body = ""
     usage = {}
     key = None
@@ -630,6 +663,8 @@ def decode(name, rc, out, err, native, session):
                 errors.extend([str(body), str(event.get("error", "")), str(event.get("subtype", ""))])
     elif name == "gemini":
         used = []
+        cut = False
+        turns = []  # one result per message
         for line in out.splitlines():
             try:
                 e = json.loads(line)
@@ -643,13 +678,27 @@ def decode(name, rc, out, err, native, session):
             info = step.get("tool_info") or {}
             if step.get("step_type") == "tool" and step.get("state") == "DONE" and not info.get("error"):
                 used.append(str(step.get("tool_name") or info.get("name") or "a tool"))
+            cut = cut or step.get("step_type") == "checkpoint"
             if e.get("event") == "result":
                 r = e.get("result") or {}
-                ok = r.get("status") == "SUCCESS"
+                ok = r.get("status") == "SUCCESS" and (ok or not turns)
+                turns.append(str(r.get("response") or ""))
                 body = r.get("response") or ""
                 usage = r.get("usage") or {}
                 if not ok:
                     errors.append(str(r.get("error") or r.get("status")))
+        if ok:
+            lost = [i + 1 for i, code in enumerate(codes) if i >= len(turns) or code not in turns[i].upper()]
+            if lost or len(turns) != len(codes) + 1:
+                e = Stop(
+                    "Gemini did not receive the whole request"
+                    + (f" (part {lost[0]} of {len(codes) + 1} was not confirmed)" if lost else "")
+                    + ". Nothing of its reply was used."
+                )
+                e.retry = True
+                raise e
+        if cut:
+            model = (model or "Gemini") + ", " + CUT_NOTE
         if used:  # everything is denied, so the owner should know if a tool ran anyway
             model = (model or "Gemini") + ", " + TOOL_NOTE + ", ".join(sorted(set(used)))[:120]
     else:
@@ -686,7 +735,9 @@ def decode(name, rc, out, err, native, session):
             )
         ):
             why = "saved session unavailable. Resume with project transcript recovery"
-        raise Stop(f"{name.title()} stopped ({rc}) — {why}. No automatic retry.")
+        e = Stop(f"{name.title()} stopped ({rc}) — {why}.")
+        e.retry = why in ("network or service connection", "client did not complete the request")
+        raise e
     if native:
         key = sid(key)
         require(not session or key == session, "Unexpected session change. Use project transcript recovery.")
@@ -713,14 +764,16 @@ class Service:
             provider=name, model=self.models.get(name, ""), effort=self.models.get(name + "_effort", "")
         )
         kind, model, effort = m["provider"], m["model"], effort or m["effort"]
+        codes = []
         where_to = root or folder
         if kind == "gemini":
             require(not native and not web and not root, "The Gemini member reads only the text it is sent.")
             where_to = agy_home()
-            task = json.dumps(dict(event="user", message=dict(content=task))) + "\n"
+            parts, codes = agy_parts(task)
+            task = "".join(json.dumps(dict(event="user", message=dict(content=x))) + "\n" for x in parts)
         a = command(kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox)
         result = invoke(a, where_to, task, self.cancel, REQUEST_TIMEOUT)
-        body, key, stats, used = decode(kind, *result, native, session)
+        body, key, stats, used = decode(kind, *result, native, session, codes)
         # Codex does not report its model in exec output; record what was requested.
         used = used or (model + " (requested)" if model else kind.title() + " default")
         return body, key, stats, used + (", effort " + effort if effort else "")

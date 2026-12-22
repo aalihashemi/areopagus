@@ -1045,6 +1045,79 @@ else:
             with self.assertRaises(t.Stop):
                 svc("neon", "x", f, None, False, True)
 
+    @staticmethod
+    def agy(argv, folder, body="", cancel=None, timeout=40, limit=191_985, lose=None):
+        """Behaves like the Antigravity CLI: one turn per line, and a message that is too long loses its end."""
+        out = [dict(event="init", init=dict(model="gemini-4-neon"))]
+        for i, line in enumerate(body.splitlines()):
+            data = json.loads(line)["message"]["content"].encode("utf8")
+            text = data[: (lose or {}).get(i, limit)].decode("utf8", "ignore")
+            code = re.search(r"The code is (\w+)\.$", text)
+            last = "Closing words of the request" in text
+            say = f"{code.group(1)}" if code else "Whole reply" if last else "What should I do?"
+            out.append(
+                dict(event="result", result=dict(status="SUCCESS", response=say, usage=dict(input_tokens=i)))
+            )
+        return 0, "\n".join(json.dumps(x) for x in out), ""
+
+    def test_long_gemini_requests_arrive_whole(self):
+        text = "".join(f"Zeile {i} — größer als β\n" for i in range(14_000)) + "Closing words of the request"
+        for sample in (text, "ß" * 400_000 + "Closing words of the request", "x" * 160_000):
+            parts, codes = c.agy_parts(sample)
+            self.assertEqual(len(codes), len(parts) - 1)
+            self.assertLess(max(len(x.encode("utf8")) for x in parts), 185_000)
+            inner = [re.sub(r"\n\nEND OF PART .*$", "", x.split("\n\n", 1)[1], flags=re.S) for x in parts]
+            self.assertEqual("".join(inner), sample)
+        self.assertEqual(c.agy_parts("short"), (["short"], []))
+        seat = c.member_settings(t.name_members([self.NEON | dict(role="draft")]))
+        svc = c.Service(dict(gemini="agy"), threading.Event(), members=seat)
+        ask = lambda: svc("neon", text, self.root, None, False, False)
+        with (
+            mock.patch.object(c, "HERE", self.root),
+            mock.patch.object(c, "managed_offline", lambda: False),
+        ):
+            with mock.patch.object(c, "invoke", self.agy):
+                self.assertEqual(ask()[0], "Whole reply")
+            with mock.patch.object(c, "invoke", lambda *a: self.agy(*a, lose={1: 90_000})):
+                with self.assertRaisesRegex(t.Stop, "part 2 of 3 was not confirmed") as e:
+                    ask()
+                self.assertTrue(e.exception.retry)
+            with mock.patch.object(c, "agy_parts", lambda x: ([x], [])):  # how it failed before
+                with mock.patch.object(c, "invoke", self.agy):
+                    self.assertEqual(ask()[0], "What should I do?")
+            checkpoint = json.dumps(dict(event="step_update", step_update=dict(step_type="checkpoint")))
+            shortened = lambda *a: (0, checkpoint + "\n" + self.agy(*a)[1], "")
+            with mock.patch.object(c, "invoke", shortened):
+                self.assertIn(c.CUT_NOTE, ask()[3])
+
+    def test_one_bad_reply_does_not_stop_a_review(self):
+        def broken(times, connection=False):
+            fake, n = self.peerfake(), [0]
+
+            def svc(name, task, *a, **k):
+                if len(self.pcalls) == 2 and n[0] < times:
+                    n[0] += 1
+                    if connection:
+                        e = t.Stop("Codex stopped (1) — network or service connection.")
+                        e.retry = True
+                        raise e
+                    return "A long and useful reply that forgets the last line. " * 5, None, {}, "offline"
+                return fake(name, task, *a, **k)
+
+            return svc
+
+        with mock.patch.object(P, "RETRY_WAIT", 0):
+            for connection in (False, True):
+                f = P.newrun(self.store, self.peerconfig())
+                s = self.peerrun(f, broken(1, connection))
+                self.assertEqual((s["status"], len(s["results"])), ("complete", 6))
+                f = P.newrun(self.store, self.peerconfig())
+                with self.assertRaises(t.Stop) as e:
+                    self.peerrun(f, broken(2, connection))
+                self.assertIn("connection" if connection else "not complete, twice", str(e.exception))
+                self.assertEqual(self.peerrun(f, self.peerfake())["status"], "complete")
+        self.assertTrue(list(self.store.glob("*/Unfinished_*.txt")))
+
     def test_gemini_account_check(self):
         answers = {
             "login": (0, "", ""),
@@ -1377,6 +1450,13 @@ else:
         shown = call("preview", root=str(self.root), config=gem)
         self.assertIn("Too long to send as text", shown["warnings"][0])
         self.assertIn("Gemini cannot open files", shown["warnings"][0])
+        g = P.newrun(self.store, gem | dict(checkpoints="Off"))
+        self.peerrun(g, self.peerfake())
+        for x in self.pcalls:
+            if x["kind"] != "ACCESS CHECK":
+                self.assertEqual("FILES TO OPEN YOURSELF" in x["task"], x["name"] != "gemini")
+                self.assertEqual("FILES YOU DO NOT GET" in x["task"], x["name"] == "gemini")
+                self.assertIn("- big.md", x["task"])
 
     def test_work_waits_until_every_member_can_open_the_files(self):
         tries = iter(["COULD NOT OPEN. rejected: blocked by policy"] * 2)
