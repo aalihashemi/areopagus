@@ -7,3 +7,4 @@ client_state/
 tmp-*
 __pycache__/
 *.pyc
+my_kinds.json

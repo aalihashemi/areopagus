@@ -326,6 +326,7 @@ else:
                 checkpoints="Off",
                 quality="Standard",
                 members=[],
+                briefing=False,
             )
             | k
         )
@@ -340,19 +341,36 @@ else:
         ranks=None,
         checks=None,
         audits=None,
+        access=None,
+        wants="",
     ):
         """Synthetic replies in the formats Peer mode asks for. No model calls."""
         self.pcalls = []
         sequence = list(checks or [])
 
         def svc(name, task, folder, sid, native, web, **kw):
-            kind = re.search(r"Request type: ([A-Z ]+)", task).group(1).strip()
+            kind = re.search(r"Request type: ([A-Z' ]+)", task).group(1).strip()
             self.pcalls.append(dict(name=name, kind=kind, task=task, kw=kw, sid=sid, native=native))
             n = len(self.pcalls)
             if fail_at and n == fail_at:
                 raise t.Stop("service offline")
             q = (ask_q or {}).get(kind, "None")
-            if kind in ("INDEPENDENT DRAFT", "SECOND INDEPENDENT DRAFT"):
+            if kind == "ACCESS CHECK":
+                got = (access or {}).get(name)
+                if callable(got):
+                    got = got()
+                name_, begin = re.search(
+                    r"Open the file (.+) with your .*\n.*begins with: (.*)", task
+                ).groups()
+                line = next(
+                    x for x in t.source(kw["root"], name_).splitlines() if x.strip().startswith(begin)
+                )
+                body = f"## Line\n{got or line}\n## Files\nresume"
+            elif kind == "READING":
+                body = f"## Files\nread by {name}\n## Questions for the owner\n{q}"
+            elif kind in ("BRIEF", "BRIEF REVISION"):
+                body = f"## Final\n**Deliverable** one page, version {n}\n## Files for everyone\n{wants or 'None'}\n## Questions for the owner\n{q}\n## Change log\nnone"
+            elif kind in ("INDEPENDENT DRAFT", "SECOND INDEPENDENT DRAFT"):
                 body = f"Deliverable by {name} number {n}\n## Assumptions and open points\nNone\n## Self-check\nAll criteria met {n}"
             elif kind == "BLIND REVIEW" and ranks:
                 letters = re.findall(r"^VERSION ([A-H])$", task, re.M)
@@ -792,6 +810,15 @@ else:
                 d.template()
                 self.assertEqual(d.current()["stages"], t.TEMPLATES["Paper"]["stages"])
                 self.assertIn("14–17 requests", d.peerinfo["text"])
+                with (
+                    mock.patch.object(desk.kinds, "FILE", self.root / "my_kinds.json"),
+                    mock.patch.object(desk.simpledialog, "askstring", return_value="My paper"),
+                ):
+                    d.v["template"].set(desk.KEEP)
+                    d.template()
+                    self.assertEqual(
+                        (d.v["template"].get(), "My paper" in d.kinds_list()), ("My paper", True)
+                    )
                 d.v["mode"].set("Collaborate")
                 d.mode()
                 self.assertTrue(d.turnbox.winfo_manager())
@@ -1192,7 +1219,7 @@ else:
     def test_continue_a_project_and_leave_a_handover(self):
         root = self.oldproject()
         b, call, wait, out = self.bridge(
-            self.peerfake(ask_q=dict(REVIEW="1. Which step? A) power (recommended) B) lid"))
+            self.peerfake(ask_q=dict(BRIEF="1. Which step? A) power (recommended) B) lid"))
         )
         self.addCleanup(b.shutdown)
         root = str(root)
@@ -1206,31 +1233,34 @@ else:
         self.assertIn("PROJECT MAP", shown["content"])
         self.assertIn("names and dates of the files", " ".join(shown["warnings"]))
         folder = call("start", root=root, config=c1, token=shown["token"])["folder"]
-        # with no step named, the first stage ends in a question for the owner
-        n = 0
+        # with no step named, the briefing asks the owner before anything is drafted
+        m = wait(lambda m: m.get("event") == "ask")
+        self.assertEqual(m["key"], "s0.owner0")
+        self.assertEqual([x["kind"] for x in self.pcalls], ["ACCESS CHECK"] * 0 + ["READING"] * 2 + ["BRIEF"])
+        self.assertEqual(m["questions"][0]["options"], ["power", "lid"])
+        self.assertEqual(m["questions"][0]["recommended"], 0)
+        call("answer", key=m["key"], choice="continue", comment="Do the power budget")
+        n = out.lines.index(m) + 1
         while True:
             m = wait(lambda m: m.get("event") in ("ask", "done"), n)
             n = out.lines.index(m) + 1
             if m["event"] == "done":
                 break
-            call(
-                "answer",
-                key=m["key"],
-                choice=m["recommended"],
-                comment="Do the power budget" if m["key"] == "s1.owner0" else "",
-            )
+            call("answer", key=m["key"], choice=m["recommended"])
         self.assertIsNone(m["error"])
         first = self.pcalls[0]
         self.assertIn("already under way", first["task"])
-        self.assertIn("open any file on the project map", first["task"])
+        self.assertIn("open every current file", first["task"])
         self.assertIn("Next step: power budget", first["task"])
         self.assertEqual(first["kw"]["root"], Path(root).resolve())
-        self.assertIn("Do the power budget", self.pcalls[-1]["task"])
+        for x in self.pcalls[3:]:  # everything after the briefing works from the brief and the answer
+            self.assertIn("BRIEF AGREED WITH THE OWNER", x["task"])
+            self.assertIn("Do the power budget", x["task"])
         info = call("run", folder=folder)
-        self.assertEqual(info["files"][:2], ["Final.md", "Handover.md"])
+        self.assertEqual(info["files"][:3], ["Final.md", "Handover.md", "Brief.md"])
         stage = lambda i: call("file", folder=folder, name=f"Stage_{i}_Result.md").split("\n\n", 1)[1]
-        self.assertEqual(call("file", folder=folder, name="Final.md"), stage(2))
-        self.assertIn(stage(3).strip(), call("file", folder=folder, name="Handover.md"))
+        self.assertEqual(call("file", folder=folder, name="Final.md"), stage(1))
+        self.assertIn(stage(2).strip(), call("file", folder=folder, name="Handover.md"))
         # the next session starts from that handover
         again = call("scan", root=root)
         self.assertEqual(
@@ -1244,6 +1274,398 @@ else:
         self.assertIn("with two screws", named["brief"])
         with self.assertRaises(t.Stop):
             call("continue", root=root, files=[], folder=False)
+
+    # ---------- the briefing, access and guidance ----------
+    LINE = "The pump must run for eight hours on one coin cell without a warning."
+
+    def briefed(self, **k):
+        t.write(self.root / "Pump_notes.md", f"# Pump\n\nshort\n{self.LINE}\nend")
+        return self.peerconfig(**dict(briefing=True, folder=True, checkpoints=t.CHECKPOINTS[1], files=[]) | k)
+
+    def test_briefing_asks_before_anything_is_drafted(self):
+        fake = self.peerfake(
+            wants="- `Pump_notes.md` — the limits\n- missing.md\n- ../outside.md",
+            ask_q=dict(
+                BRIEF="1. **How long may it be?**\n   - a) One page **(recommended)**\n   - b) Ten pages\n2. Who reads it?"
+            ),
+        )
+        asked = []
+
+        def ask(cp):
+            asked.append(cp)
+            if len(asked) == 1:
+                self.assertEqual(
+                    [x["kind"] for x in self.pcalls], ["ACCESS CHECK"] * 2 + ["READING"] * 2 + ["BRIEF"]
+                )
+                self.assertEqual([x["kw"].get("effort") for x in self.pcalls[:3]], ["low", "low", None])
+                return dict(choice="revise", comment="Leave out the housing")
+            return dict(
+                choice="continue",
+                comment="One page. The board reads it",
+                files=["Pump_notes.md", "sneaky.md"],
+            )
+
+        f = P.newrun(self.store, self.briefed())
+        s = self.peerrun(f, fake, ask=ask)
+        self.assertEqual(s["status"], "complete")
+        self.assertEqual([cp["key"] for cp in asked], ["s0.owner0", "s0.owner1"])
+        q = asked[0]["questions"]
+        self.assertEqual(
+            q[0], dict(text="How long may it be?", options=["One page", "Ten pages"], recommended=0)
+        )
+        self.assertEqual((q[1]["text"], q[1]["options"]), ("Who reads it?", []))
+        self.assertEqual([x["file"] for x in asked[0]["files"]], ["Pump_notes.md"])
+        self.assertIn("Leave out the housing", self.pcalls[5]["task"])
+        later = self.pcalls[6:]
+        self.assertEqual(later[0]["kind"], "INDEPENDENT DRAFT")
+        for x in later:
+            self.assertIn("one page, version 6", x["task"])
+            self.assertIn("The board reads it", x["task"])
+            self.assertIn("DOCUMENT  Pump_notes.md", x["task"])  # the owner agreed to share it with everyone
+        self.assertIn("one page, version 6", (f / "Brief.md").read_text("utf8"))
+        self.assertNotIn("Files for everyone", (f / "Brief.md").read_text("utf8"))
+        self.assertIn("opened the project's files", (f / "Decisions.md").read_text("utf8"))
+        self.assertTrue(P.readrun(f)[0]["added"])
+        t.write(f / "Added_materials.md", "changed")
+        with self.assertRaises(t.Stop):
+            P.Run(f, print, threading.Event(), None)
+        lo, hi = P.estimate(self.briefed())
+        self.assertEqual((lo - 6, hi - 7), (5, 6))
+
+    def test_work_waits_until_every_member_can_open_the_files(self):
+        tries = iter(["COULD NOT OPEN. rejected: blocked by policy"] * 2)
+        fake = self.peerfake(access=dict(codex=lambda: next(tries, None)))
+        seen = []
+
+        def ask(cp):
+            seen.append(cp["key"])
+            if cp["key"].startswith("s0.files"):
+                self.assertNotIn("INDEPENDENT DRAFT", [x["kind"] for x in self.pcalls])
+                self.assertIn("blocked by policy", cp["summary"])
+                return dict(choice="retry", comment="")
+            return dict(choice="continue", comment="")
+
+        f = P.newrun(self.store, self.briefed())
+        self.assertEqual(self.peerrun(f, fake, ask=ask)["status"], "complete")
+        self.assertEqual(seen, ["s0.files.codex", "s0.files1.codex", "s0.owner0"])
+        # going on with the text only: that member gets no folder in any later request
+        fake = self.peerfake(access=dict(codex=lambda: "COULD NOT OPEN"))
+        f = P.newrun(self.store, self.briefed())
+        go = lambda cp: dict(choice="text" if cp["key"].startswith("s0.files") else "continue", comment="")
+        self.peerrun(f, fake, ask=go)
+        rest = [x for x in self.pcalls if x["kind"] != "ACCESS CHECK"]
+        self.assertEqual({(x["name"], "root" in x["kw"]) for x in rest}, {("claude", True), ("codex", False)})
+        # unattended: it stops before any drafting and tries again on resume
+        tries = iter(["COULD NOT OPEN"])
+        fake = self.peerfake(access=dict(codex=lambda: next(tries, None)))
+        f = P.newrun(self.store, self.briefed(checkpoints="Off"))
+        with self.assertRaises(t.Stop) as e:
+            self.peerrun(f, fake)
+        self.assertIn("cannot open the files", str(e.exception))
+        self.assertEqual({x["kind"] for x in self.pcalls}, {"ACCESS CHECK"})
+        self.assertEqual(self.peerrun(f, fake)["status"], "complete")
+        # a guess is not proof
+        self.assertFalse(P.Run.proved("## Line\nThe pump must run for a day.", self.LINE))
+        self.assertTrue(P.Run.proved(f"> **{self.LINE}**", self.LINE))
+
+    def test_codex_tries_the_other_windows_sandbox(self):
+        fake = self.peerfake()
+
+        class Service:
+            sandbox = "unelevated"
+
+            def __call__(me, name, task, *a, **k):
+                if "ACCESS CHECK" in task and name == "codex" and me.sandbox == "unelevated":
+                    return "## Line\nCOULD NOT OPEN\nEND_REVIEW", None, {}, "offline"
+                return fake(name, task, *a, **k)
+
+        f = P.newrun(self.store, self.briefed(checkpoints="Off"))
+        svc = Service()
+        self.assertEqual(self.peerrun(f, svc)["status"], "complete")
+        self.assertEqual((svc.sandbox, P.readrun(f)[0]["sandbox"]), ("elevated", "elevated"))
+
+    def test_codex_sandbox_setting_and_web_pages(self):
+        home = self.root / "codexhome"
+        home.mkdir()
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            with mock.patch.object(c, "WINDOWS", False):
+                self.assertEqual(c.codex_sandbox(), "")
+            with mock.patch.object(c, "WINDOWS", True):
+                self.assertEqual(c.codex_sandbox(), "unelevated")
+                for text, want in (
+                    ('model = "x"\n[windows]\nsandbox = "elevated"\n[tui]\n', "elevated"),
+                    ('[other]\nsandbox = "elevated"\n', "unelevated"),
+                    ("[windows]\nsandbox = 'unknown'\n", "unelevated"),
+                ):
+                    t.write(home / "config.toml", text)
+                    self.assertEqual(c.codex_sandbox(), want)
+        a = c.command("codex", "codex", self.root, None, False, False, root=self.root, sandbox="unelevated")
+        self.assertIn('windows.sandbox="unelevated"', a)
+        self.assertIn("read-only", a)
+        self.assertNotIn(
+            "windows.sandbox", " ".join(c.command("codex", "codex", self.root, None, False, False))
+        )
+        a = c.command("claude", "claude", self.root, None, False, True, root=self.root)
+        self.assertEqual(a[a.index("--tools") + 1], "Read,Grep,Glob,WebSearch,WebFetch")
+        self.assertNotIn("WebFetch", c.command("claude", "claude", self.root, None, False, False))
+
+    def test_owner_guidance_reaches_every_later_request(self):
+        f = P.newrun(self.store, self.peerconfig(stages="Plan: Plan it\nText: Write it"))
+        fake = self.peerfake()
+
+        def svc(name, task, *a, **k):
+            got = fake(name, task, *a, **k)
+            n = len(self.pcalls)
+            if n == 2:
+                P.add_note(f, "At most 20 claims")
+            if n == 6:  # during the last check of stage 1, after its final was written
+                P.add_note(f, "Keep the hardware first")
+            return got
+
+        s = self.peerrun(f, svc)
+        kinds = [x["kind"] for x in self.pcalls]
+        self.assertEqual(
+            kinds[4:8], ["MERGE", "CHECK", "REVISION WITH THE OWNER'S GUIDANCE", "INDEPENDENT DRAFT"]
+        )
+        self.assertEqual(kinds.count("REVISION WITH THE OWNER'S GUIDANCE"), 1)
+        for i, x in enumerate(self.pcalls):
+            self.assertEqual("At most 20 claims" in x["task"], i >= 2)
+            self.assertEqual("Keep the hardware first" in x["task"], i >= 6)
+            self.assertNotIn("\0", x["task"])
+        self.assertEqual([r["notes"] for r in s["results"]][:8], [0, 0, 1, 1, 1, 1, 2, 2])
+        self.assertIn("Agreed text 7", (f / "Stage_1_Result.md").read_text("utf8"))
+        with self.assertRaises(t.Stop):
+            P.add_note(f, "Too late")
+
+    def test_guidance_while_a_question_is_open_and_after_a_stop(self):
+        f = P.newrun(self.store, self.peerconfig(checkpoints="After every stage"))
+
+        def ask(cp):
+            P.add_note(f, "Shorter")
+            return dict(choice="continue", comment="")
+
+        self.peerrun(f, self.peerfake(), ask=ask)
+        self.assertEqual(self.pcalls[-1]["kind"], "REVISION WITH THE OWNER'S GUIDANCE")
+        self.assertIn("Agreed text 7", (f / "Final.md").read_text("utf8"))
+        # a comment on a later stage does not rewrite an earlier one when the review resumes
+        f = P.newrun(self.store, self.peerconfig(stages="Plan: Plan it\nText: Write it"))
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake(fail_at=8))
+        P.add_note(f, "Shorter")
+        n = [x["key"] for x in P.readrun(f)[0]["results"]]
+        s = self.peerrun(f, self.peerfake())
+        self.assertEqual([x["key"] for x in s["results"]][: len(n)], n)
+        self.assertFalse(any("s1.guide" in x["key"] for x in s["results"]))
+        self.assertIn("Shorter", self.pcalls[0]["task"])
+
+    def test_restarting_a_step_with_a_comment(self):
+        f = P.newrun(self.store, self.peerconfig())
+        fake, redo, stop = self.peerfake(), threading.Event(), threading.Event()
+        both = P.Either(stop, redo)
+
+        def svc(name, task, *a, **k):
+            if len(self.pcalls) == 1 and not P.owner_notes(f):
+                P.add_note(f, "Only the lid")
+                redo.set()
+            if both.is_set():
+                raise t.Stop("Stopped by user.")
+            return fake(name, task, *a, **k)
+
+        s = P.run(f, lambda _: None, stop, service=svc, redo=redo)
+        self.assertEqual((s["status"], len(s["results"])), ("complete", 6))
+        self.assertNotIn("Only the lid", self.pcalls[0]["task"])
+        self.assertIn("Only the lid", self.pcalls[1]["task"])
+
+    def test_questions_are_split_for_the_app(self):
+        text = (
+            "1. **Is the pump driven from the shared clock?**\n   - (a) Not confirmed: keep it out **(recommended)**\n   - (b) Yes\n     and file it\n"
+            "2. Size? A) 20 claims B) 34 claims (recommended)\n3. Which name\n   do you like?"
+        )
+        got = P.split_questions(text)
+        self.assertEqual([len(q["options"]) for q in got], [2, 2, 0])
+        self.assertEqual([q["recommended"] for q in got], [0, 1, None])
+        self.assertEqual(got[0]["options"][1], "Yes and file it")
+        self.assertEqual((got[1]["text"], got[1]["options"]), ("Size?", ["20 claims", "34 claims"]))
+        self.assertEqual(got[2]["text"], "Which name do you like?")
+        self.assertEqual(P.split_questions("None"), [])
+
+    def test_growth_is_reported_to_the_owner(self):
+        long = (
+            lambda n: "## Final\n"
+            + "word " * n
+            + "\n## Responses to objections\nx\n## Questions for the owner\nNone\n"
+            + "filler " * 20
+            + "\nEND_REVIEW"
+        )
+        fake = self.peerfake(checks=["OBJECT"])
+
+        def svc(name, task, *a, **k):
+            got = fake(name, task, *a, **k)
+            size = dict(MERGE=300, **{"ANSWER OBJECTIONS": 900}).get(self.pcalls[-1]["kind"])
+            return (long(size),) + got[1:] if size else got
+
+        seen = []
+        f = P.newrun(self.store, self.peerconfig(checkpoints=t.CHECKPOINTS[1]))
+        self.peerrun(f, svc, ask=lambda cp: seen.append(cp) or dict(choice=cp["recommended"], comment=""))
+        self.assertIn("It grew from 1 to 4 thousand characters", seen[-1]["lead"])
+        merge = next(x["task"] for x in self.pcalls if x["kind"] == "MERGE")
+        self.assertIn("Stay at or below that", merge)
+        self.assertIn("goes beyond it", next(x["task"] for x in self.pcalls if x["kind"] == "CHECK"))
+
+    def test_scan_prefers_documents_over_tools_and_what_a_handover_names(self):
+        root, now = self.root / "Patch", time.time()
+        for name, hours, body in (
+            ("00_START_HERE.md", 1, "# Start here\nCurrent: 14_Current_Set.md and 03_Basics_we_need.md"),
+            ("14_Current_Set.md", 30, "x" * 18_000),
+            ("03_Basics_we_need.md", 400, "x" * 9_000),
+            ("Review_19/01_Review.md", 26, "# Review\n" + "x" * 52_000),
+            ("Rev_D/01_Application_D.md", 25, "x" * 170_000),
+            ("Joint/review.py", 5, "print(1)"),
+            ("Joint/README.md", 5, "# The tool\nhow to use"),
+            ("Joint/runs/a/status.json", 5, "{}"),
+            ("Joint/runs/a/01_Proposal.md", 5, "old tool output"),
+            ("tools/build.js", 1, "x"),
+            ("tools/README.md", 90, "x"),
+        ) + tuple((f"{i:02}_Note.md", 40 + i, "x" * 20_000) for i in range(5, 11)):
+            p = root / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            t.write(p, body)
+            os.utime(p, (now - hours * 3600,) * 2)
+        import scan
+
+        s = scan.scan(root)
+        got = [f["file"] for k in ("handovers", "latest") for f in s[k] if f.get("tick")]
+        self.assertEqual(got[0], "00_START_HERE.md")
+        for want in (
+            "14_Current_Set.md",
+            "03_Basics_we_need.md",
+            "Review_19/01_Review.md",
+            "05_Note.md",
+            "10_Note.md",
+        ):
+            self.assertIn(want, got)
+        self.assertFalse([f for f in got if f.startswith(("Joint", "tools"))])
+
+    # ---------- your own kinds of work, and the setup of a round ----------
+    def test_own_kinds_of_work(self):
+        import kinds
+
+        with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
+            self.assertEqual(kinds.load(), {})
+            stages, criteria = "Plan: The test plan.\nCheck (quick): Gaps.", "Each test has a pass limit."
+            self.assertEqual(kinds.save("  Bench   test plan ", stages, criteria), "Bench test plan")
+            kinds.save(
+                "bench test plan", stages + "\nLast: List open points.", criteria
+            )  # same name, new text
+            self.assertEqual(list(kinds.load()), ["bench test plan"])
+            self.assertEqual(list(kinds.every())[-1], "bench test plan")
+            for name, st in (
+                ("", stages),
+                ("Paper", stages),
+                ("other", stages),
+                ("x" * 41, stages),
+                ("Ok", "no colon"),
+            ):
+                with self.assertRaises(t.Stop):
+                    kinds.save(name, st, "")
+            with self.assertRaises(t.Stop):
+                kinds.remove("Missing")
+            kinds.remove("bench test plan")
+            self.assertEqual(kinds.load(), {})
+            t.write(kinds.FILE, "{ damaged")
+            self.assertEqual(kinds.load(), {})
+            with self.assertRaises(t.Stop):  # never write over a list that could not be read
+                kinds.save("Plan", stages, criteria)
+            self.assertEqual(kinds.FILE.read_text("utf8"), "{ damaged")
+        # a review keeps its own stages, so it opens after its kind of work was removed or renamed
+        f = P.newrun(self.store, self.peerconfig(template="Bench test plan"))
+        self.assertEqual(P.readrun(f)[0]["settings"]["template"], "Bench test plan")
+
+    def test_proposed_stages_are_read_and_checked(self):
+        import kinds
+
+        good = "Here you go.\n## Stages\n1. **Needs**: What it must do.\n\n- Test plan: All tests.\n3) Check (quick): Gaps.\n## Criteria\n- Every test has a limit.\n- No invented data."
+        got = kinds.parse(good)
+        self.assertEqual(
+            got["stages"], "Needs: What it must do.\nTest plan: All tests.\nCheck (quick): Gaps."
+        )
+        self.assertEqual(got["criteria"], "Every test has a limit. No invented data.")
+        for bad in ("", "## Stages\nPlan: x", "## Criteria\nGood", "## Stages\nno colon\n## Criteria\nGood"):
+            with self.assertRaises(t.Stop):
+                kinds.parse(bad)
+        self.assertEqual(
+            kinds.parse(kinds.prompt("A", "B").split("EXAMPLE, for a paper\n")[1].split("\n\nReply")[0])[
+                "stages"
+            ],
+            t.TEMPLATES["Paper"]["stages"],
+        )
+
+    def test_bridge_kinds_and_setup(self):
+        import kinds
+
+        seen = []
+
+        def helper(name, task, folder, session, native, web, root=None):
+            if "You set up a council" not in task:
+                return fake(name, task, folder, session, native, web)
+            seen.append(
+                dict(
+                    name=name, task=task, folder=folder, empty=not list(folder.iterdir()), web=web, root=root
+                )
+            )
+            return "## Stages\nTests: All tests.\n## Criteria\nEach has a limit.", None, {}, "m, effort high"
+
+        fake = self.peerfake()
+        b, call, wait, out = self.bridge(helper)
+        self.addCleanup(b.shutdown)
+        root = str(self.root)
+        with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
+            hello = call("hello")
+            self.assertEqual((hello["protocol"], hello["kinds"]), (5, {}))
+            self.assertEqual(hello["continuing"], t.CONTINUE)
+            cfg = self.peerconfig(checkpoints="After every stage", quality="Standard", files=["résumé.md"])
+            begin = lambda c: call(
+                "start", root=root, config=c, token=call("preview", root=root, config=c)["token"]
+            )
+            folder = begin(cfg)["folder"]
+            wait(lambda m: m.get("event") == "ask")
+            # everything below happens while that review is open
+            got = call(
+                "propose",
+                name="Test plan",
+                about="For a pump",
+                member=dict(provider="claude", model="claude-opus-5-6"),
+            )
+            self.assertEqual((got["stages"], got["by"]), ("Tests: All tests.", "Opus 5.6"))
+            one = seen[0]
+            self.assertIn("For a pump", one["task"])
+            self.assertNotIn("Fixture β64", one["task"])  # typed words only
+            self.assertTrue(one["empty"] and not one["web"] and one["root"] is None)
+            self.assertFalse(one["folder"].exists())
+            self.assertIsNone(b.helper)
+            kept = call("kinds", save=dict(name="Test plan", stages=got["stages"], criteria=got["criteria"]))
+            self.assertEqual((kept["name"], list(kept["kinds"])), ("Test plan", ["Test plan"]))
+            now = call("setup", folder=folder)
+            self.assertEqual(now["settings"]["brief"], cfg["brief"])
+            self.assertEqual([m["name"] for m in now["members"]], ["Claude", "Codex"])
+            self.assertEqual((now["config"]["files"], now["level"]), (["résumé.md"], "Standard"))
+            nxt = now["config"] | dict(template="Test plan", stages=got["stages"], checkpoints="Off")
+            shown = call("preview", root=root, config=nxt)
+            self.assertIn("still running", shown["warnings"][0])
+            second = call("start", root=root, config=nxt, token=shown["token"])
+            self.assertTrue(second["queued"])
+            self.assertEqual(call("setup", folder=folder)["settings"]["stages"], cfg["stages"])  # untouched
+            self.assertEqual(call("setup", folder=second["folder"])["settings"]["template"], "Test plan")
+            self.assertEqual(call("kinds", remove="Test plan")["kinds"], {})
+            n = len(out.lines)
+            ask = next(m for m in reversed(out.lines) if m.get("event") == "ask")
+            call("answer", key=ask["key"], choice=ask["recommended"])
+            wait(lambda m: m.get("event") == "done" and m["folder"] == second["folder"], n)
+            self.assertEqual(call("run", folder=second["folder"])["status"], "complete")
+            self.assertNotIn("still running", " ".join(call("preview", root=root, config=nxt)["warnings"]))
+        old = t.newrun(self.store, self.config)  # a turn-mode review from before councils
+        turn = call("setup", folder=str(old))
+        self.assertEqual((turn["peer"], turn["mode"], turn["config"]["mode"]), (False, "Collaborate", t.PEER))
 
     # ---------- Desktop app bridge ----------
     def bridge(self, fake):

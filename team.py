@@ -66,13 +66,12 @@ TEMPLATES = {
         "Specification: The complete next-version specification for the chosen concept: features, requirements, design or hardware changes, risks, test plan and milestones.",
     ),
 }
-# Continuing a project that is already under way: first agree on where it stands, then do the next step, then leave
-# a handover that the next session starts from.
+# Continuing a project that is already under way. The briefing before the first stage finds out where it stands and asks
+# the owner which step to do; the last stage leaves a handover that the next session starts from.
 CONTINUE = dict(
-    criteria="Builds on the latest versions and settled decisions instead of starting over. Names the source file behind every statement about the project's state. Points out conflicts between handovers, decisions and files. Completes the chosen step, ready to use. No invented facts.",
-    stages="Where it stands (quick): From the newest handover, the latest files and earlier council results: what is finished, what was decided and why, which file is the current version of each document, what is still open, and every conflict between them, each with its source file. Then two or three possible next steps with one recommended. If the task does not already name the next step, ask the owner which one to do.\n"
-    "Next step: Do the next step that the owner named or chose, completely. Where it changes existing text, give the full replacement text and say exactly which file and section it replaces.\n"
-    "Handover (quick): A handover for the next session that someone new could start from: what was done now, the current version of each document, decisions with their reasons, what is still open, changes the owner still has to put into the project files, and the exact next step.",
+    criteria="Builds on the latest versions and settled decisions instead of starting over. Names the source file behind every statement about the project's state. Points out conflicts between handovers, decisions and files. Completes the chosen step, ready to use, and nothing beyond it. No invented facts.",
+    stages="Next step: Do the next step that the owner named or chose, completely, and only that step. Where it changes existing text, give the full replacement text and say exactly which file and section it replaces. If the owner named none, do the recommended one and say why.\n"
+    "Handover (quick): A handover for the next session that someone new could start from: what was done now, the current version of each document, decisions with their reasons, what is still open, changes the owner still has to put into the project files, and the exact next step. At most two pages.",
 )
 PEER_KEYS = dict(
     template="General",
@@ -87,6 +86,7 @@ PEER_KEYS = dict(
     codex_model="",
     members=[],  # see council()
     continuing=False,  # continue an existing project: adds the project map, see scan.py
+    briefing=False,  # reviews saved before briefings existed; new ones start with one, see defaults()
 )
 
 # A council has two to five members. Each one drafts and votes, or only reviews and advises. Reviews saved
@@ -200,7 +200,7 @@ def defaults():
             seed="",
         )
         | PEER_KEYS
-        | dict(members=name_members(DEFAULT_COUNCIL))
+        | dict(members=name_members(DEFAULT_COUNCIL), briefing=True)
     )
 
 

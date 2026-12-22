@@ -489,9 +489,27 @@ def sid(value):
 
 
 READ_TOOLS = ("Read", "Grep", "Glob")
+SANDBOXES = ("unelevated", "elevated")
+WINDOWS = os.name == "nt"
 
 
-def command(name, binary, folder, session, native, web, model="", root=None, effort=""):
+def codex_sandbox():
+    """Codex on Windows needs to be told which sandbox to run commands in. Without one it refuses every command, even
+    plain reads, and --ignore-user-config drops the owner's own choice. So pass that choice on, or the one that needs
+    no administrator setup. Both keep Codex read-only."""
+    if not WINDOWS:
+        return ""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        text = (home / "config.toml").read_text("utf-8-sig")
+    except (OSError, ValueError):
+        text = ""
+    table = re.search(r"(?ms)^\s*\[windows\]\s*$(.*?)(?=^\s*\[|\Z)", text)
+    got = re.search(r"""(?m)^\s*sandbox\s*=\s*["'](\w+)["']""", table.group(1)) if table else None
+    return got.group(1) if got and got.group(1) in SANDBOXES else SANDBOXES[0]
+
+
+def command(name, binary, folder, session, native, web, model="", root=None, effort="", sandbox=""):
     """root: a project folder both clients may read (read-only). None keeps them sealed to the prompt."""
     if session:
         session = sid(session)
@@ -519,7 +537,7 @@ def command(name, binary, folder, session, native, web, model="", root=None, eff
             a += ["--effort", "high" if effort == "xhigh" and "carbon" in model else effort]
         return a + ["--settings", json.dumps(sealed)]
     if name == "claude":
-        tools = (list(READ_TOOLS) if root else []) + (["WebSearch"] if web else [])
+        tools = (list(READ_TOOLS) if root else []) + (["WebSearch", "WebFetch"] if web else [])
         a = [
             binary,
             "-p",
@@ -580,6 +598,8 @@ def command(name, binary, folder, session, native, web, model="", root=None, eff
             ("log_dir", state.as_posix()),
         ):
             a += ["-c", key + "=" + json.dumps(value)]
+        if sandbox:
+            a += ["-c", "windows.sandbox=" + json.dumps(sandbox)]
         if not native:
             a += ["--ephemeral"]
         elif session:
@@ -682,8 +702,9 @@ class Service:
         self.cancel = cancel
         self.models = models or load_models()
         self.members = members or {}
+        self.sandbox = codex_sandbox()
 
-    def __call__(self, name, task, folder, session, native, web, root=None):
+    def __call__(self, name, task, folder, session, native, web, root=None, effort=None):
         require(
             not managed_offline(),
             "This managed shell disables networking. Start the launcher on your own computer.",
@@ -691,13 +712,13 @@ class Service:
         m = self.members.get(name) or dict(
             provider=name, model=self.models.get(name, ""), effort=self.models.get(name + "_effort", "")
         )
-        kind, model, effort = m["provider"], m["model"], m["effort"]
+        kind, model, effort = m["provider"], m["model"], effort or m["effort"]
         where_to = root or folder
         if kind == "gemini":
             require(not native and not web and not root, "The Gemini member reads only the text it is sent.")
             where_to = agy_home()
             task = json.dumps(dict(event="user", message=dict(content=task))) + "\n"
-        a = command(kind, self.bins[kind], folder, session, native, web, model, root, effort)
+        a = command(kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox)
         result = invoke(a, where_to, task, self.cancel, REQUEST_TIMEOUT)
         body, key, stats, used = decode(kind, *result, native, session)
         # Codex does not report its model in exec output; record what was requested.

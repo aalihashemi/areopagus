@@ -3,10 +3,14 @@ member then ranks all versions blind, checks the merged final and audits it. Mem
 Quality level adds a second independent version from each drafting member, evidence-backed objections, up to three
 rounds of objections and answers, and fresh final audits by everyone. Work runs in stages, resumes after any stop,
 respects a request budget and can pause for the owner's review, comments or choice between recommended options.
+
+Before the first stage comes the briefing: every member proves that it can open the project's files, reads the project
+and says what it still needs. They agree on one short brief and ask the owner their questions. Nothing is drafted
+before the owner has answered. The owner can also send guidance at any time; every later request carries it.
 """
 
 from __future__ import annotations
-import re, hashlib, threading, datetime, uuid, random
+import re, hashlib, threading, datetime, uuid, random, time
 from pathlib import Path
 import team as T
 import clients
@@ -16,6 +20,7 @@ AGENTS = T.AGENTS
 COUNT = {2: "two", 3: "three", 4: "four", 5: "five"}
 END = "END_REVIEW"
 REVISIONS = 3  # owner revision rounds allowed per stage
+GROWTH = 1.25  # how much a final may grow in the debate before the owner is told
 DEBATE_ROUNDS = 3  # rounds of objections and answers at the Quality level
 PROMPT_LIMIT = 650_000  # characters per request
 REPLY_LIMIT = 250_000
@@ -30,10 +35,21 @@ CONTROL = (
     "change log",
     "scores",
     "remaining must-fix",
+    "files for everyone",
 )
 QUESTION_RULE = (
-    "## Questions for the owner — only decisions the owner must make. For each, give two or three "
-    "options and mark one (recommended). Write None if there are none."
+    "## Questions for the owner — only decisions that the owner must make and that change the result. At most five, the most "
+    "important first. Do not ask what the files, the brief or an earlier answer already settle. Number them; under each, put two "
+    "or three options on lines of their own as a), b), c) and mark one (recommended). Write None if there are none."
+)
+SCOPE_RULE = (
+    "Quality means doing exactly what the owner asked, correctly and at the size asked. More is not better. Put the thing the owner "
+    "asked for first and keep explanations around it short. Leave out what does not help the owner use it or decide."
+)
+SCOPE_CHECK = (
+    "\nIt is also a MUST-FIX when the final misses what the owner asked for, goes beyond it, or exceeds a size or number set in the "
+    "task, the brief or the owner's guidance. A problem in the wording or in the explanations around the deliverable is MINOR unless it "
+    "would lead the owner to a wrong decision."
 )
 HEADINGS_RULE = "Use the headings exactly as named, without the explanation after the dash."
 RULES = (
@@ -118,9 +134,10 @@ def validate(c):
     require(len(drafting(members)) >= 2, "At least two members must draft, so there is something to compare.")
     require(c["editor"] in (*AGENTS, *ids, "auto"), "Unknown lead.")
     require(all(type(c[k]) == bool for k in ("web", "folder", "native", "early")), "Check the settings.")
-    require(type(c.get("continuing", False)) == bool, "Check the settings.")
+    require(all(type(c.get(k, False)) == bool for k in ("continuing", "briefing")), "Check the settings.")
     require(len(c["criteria"]) < 4000 and len(c["brief"]) < 40000, "Shorten the brief or quality criteria.")
-    require(c["template"] in T.TEMPLATES or c["template"] == "Custom", "Unknown template.")
+    # only a label: the stages and criteria are saved with the review, so it opens even if that template is gone
+    require(isinstance(c["template"], str) and 1 <= len(c["template"]) <= 60, "Unknown template.")
     require(
         all(clients.valid_model(m["model"]) for m in members),
         "Use a plain model name, or leave the model on Default.",
@@ -153,6 +170,10 @@ def recipients(c):
         )
     if c.get("continuing"):
         out.append("Every member also gets the names and dates of the files in this project folder.")
+    if c.get("briefing") and c["checkpoints"] != "Off":
+        out.append(
+            "They start with a briefing: they read, agree on a short brief and ask you questions. Nothing is drafted before you answer."
+        )
     return out
 
 
@@ -162,6 +183,9 @@ def estimate(c):
     members = T.council(c)
     n, d = len(members), len(drafting(members))
     lo = hi = 0
+    if c.get("briefing"):  # proof of access, everyone reads, one brief; a second brief if you comment on it
+        lo += (sum(access_of(c, m)[0] for m in members)) + n + 1
+        hi = lo + 1
     for s in parse_stages(c["stages"]):
         if s["quick"]:
             lo += n + (n if q else 0)
@@ -273,6 +297,44 @@ def allow_more(folder, n):
     T.save(folder / "status.json", s)
 
 
+NOTES = "Owner_guidance.json"
+
+
+def owner_notes(folder):
+    """What the owner wrote to the council while it worked, oldest first."""
+    p = folder / NOTES
+    return T.load(p) if p.is_file() else []
+
+
+def add_note(folder, text):
+    text = str(text or "").strip()
+    require(text, "Write your comment first.")
+    require(len(text) <= 8000, "Keep one comment under 8,000 characters.")
+    s = T.load(folder / "status.json")
+    require(is_peer(s) and s["status"] != "complete", "This review is complete. Use Follow up instead.")
+    notes = owner_notes(folder)
+    require(len(notes) < 100, "This review already has 100 comments.")
+    notes.append(dict(at=T.stamp(), text=text))
+    T.save(folder / NOTES, notes)
+    return notes
+
+
+class Either:
+    """Ends the running request when the review is stopped, or when the owner wants the step restarted."""
+
+    def __init__(self, *events):
+        self.events = events
+
+    def is_set(self):
+        return any(e.is_set() for e in self.events)
+
+    def wait(self, timeout=None):
+        end = time.monotonic() + (timeout if timeout is not None else 1e9)
+        while not self.is_set() and time.monotonic() < end:
+            time.sleep(min(0.1, max(0.0, end - time.monotonic())))
+        return self.is_set()
+
+
 # ---------- reply parsing ----------
 
 HEAD = re.compile(r"^#{1,4}[ \t]*(.+?)[ \t]*#*[ \t]*$", re.M)
@@ -376,10 +438,46 @@ def audit_fails(body):
     return m.group(1).upper() == "FIX" if m else not empty(section(body, "remaining must-fix"))
 
 
-def finish(raw):
+OPTION = re.compile(r"^\s*(?:[-*•]\s*)?\**\(?([a-eA-E])[).]\**\s+(.*)$")
+INLINE = re.compile(r"(?:^|\s)\(?([A-Ea-e])\)\s+")
+
+
+def split_questions(text):
+    """The members' questions as the app shows them: text, options and which one is recommended."""
+    out, gap = [], False
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s{0,3}(?:\*\*)?(\d+)[.)]\s*(.*)$", line)
+        o = OPTION.match(line)
+        if m:
+            out.append(dict(text=m.group(2), options=[]))
+        elif out and o:
+            out[-1]["options"].append(o.group(2))
+        elif out and line.strip():
+            last = out[-1]
+            if last["options"]:
+                last["options"][-1] += "" if gap else " " + line.strip()
+            else:
+                last["text"] += " " + line.strip()
+        gap = not line.strip()
+    marked = re.compile(r"\s*[(\[]recommended[)\]]\s*", re.I)
+    clean = lambda x: re.sub(r"\s+", " ", re.sub(r"\*\*|__", "", x)).strip()
+    for q in out:
+        q["text"] = clean(q["text"])
+        at = list(INLINE.finditer(q["text"]))
+        if not q["options"] and len(at) > 1 and [m.group(1).lower() for m in at] == list("abcde")[: len(at)]:
+            ends = [m.start() for m in at[1:]] + [len(q["text"])]
+            q["options"] = [q["text"][m.end() : e] for m, e in zip(at, ends)]
+            q["text"] = q["text"][: at[0].start()].strip()
+        best = [i for i, x in enumerate(q["options"]) if marked.search(x)]
+        q["recommended"] = best[0] if best else None
+        q["options"] = [clean(marked.sub(" ", x)).rstrip(" ;") for x in q["options"]]
+    return [q for q in out if q["text"]]
+
+
+def finish(raw, least=80):
     body = (raw or "").strip()
     require(
-        80 < len(body) < REPLY_LIMIT and body.splitlines()[-1].strip() == END,
+        least < len(body) < REPLY_LIMIT and body.splitlines()[-1].strip() == END,
         "Reply incomplete. Review the unfinished file before resuming.",
     )
     return body.rsplit(END, 1)[0].strip()
@@ -397,6 +495,11 @@ KEYNAME = {
     "owner": "Checkpoint",
     "audit": "Audit",
     "fix": "Fix",
+    "access": "Access",
+    "files": "AccessQuestion",
+    "read": "Reading",
+    "brief": "Brief",
+    "guide": "Guidance",
 }
 
 
@@ -422,7 +525,13 @@ def label(key, stages):
         "revise": "revision with your comments",
         "audit": "fresh final audit",
         "fix": "correction after the audits",
+        "access": "opening a project file",
+        "read": "reading the project",
+        "brief": "the brief and questions",
+        "guide": "revision with your guidance",
     }[word]
+    if k < 0:
+        return "Briefing: " + what + (f", version {num}" if num and word == "brief" else "")
     if num and word in ("draft",):
         what = "second independent draft"
     elif num and word in ("check", "respond"):
@@ -438,11 +547,18 @@ def author(v):
 # ---------- engine ----------
 
 
+GUIDANCE_HERE = "\u0000owner guidance\u0000"  # replaced just before a request is sent, so late comments count
+WRITERS = ("draft", "merge", "respond", "final", "revise", "fix", "guide")
+
+
 class Run:
-    def __init__(self, folder, log, cancel, ask):
+    def __init__(self, folder, log, cancel, ask, redo=None):
         self.folder = folder
         self.log = log
         self.cancel = cancel
+        self.redo = redo or threading.Event()
+        self.brief = ""
+        self.textonly = set()  # members that go on without opening files, by the owner's choice
         self.ask = ask
         self.service = None
         self.path = folder / "status.json"
@@ -457,6 +573,10 @@ class Run:
         self.drafters = drafting(self.members)
         self.older = not self.c.get("members")  # reviews saved before councils keep their file names
         self.done = {r["key"]: r for r in self.s["results"]}
+        if self.s.get("added"):  # files the members asked for and the owner agreed to share
+            extra = (folder / "Added_materials.md").read_text("utf8").removesuffix("\n")
+            require(T.digest(extra) == self.s["added"], "The added materials changed. Start a new run.")
+            self.text = "\n\n".join(x for x in (self.text, extra) if x)
         self.notes = []
         self.finals = []
         self.open = []
@@ -485,7 +605,22 @@ class Run:
         """Record key of a step that every checking member does."""
         return base if self.older else f"{base}.{who}"
 
-    def call(self, key, name, prompt):
+    def access(self, name):
+        read, web = access_of(self.c, self.member[name])
+        return read and name not in self.textonly, web
+
+    def guidance(self):
+        """The owner's comments so far, as every request carries them, and how many there are."""
+        notes = owner_notes(self.folder)
+        if not notes:
+            return "", 0
+        return (
+            "OWNER'S GUIDANCE DURING THE WORK, oldest first. Follow it. Where it conflicts with a version, a review, the brief or an "
+            "earlier decision, the guidance wins, and the newest comment wins over older ones.\n"
+            + "\n".join(f"- {x['text']}" for x in notes)
+        ), len(notes)
+
+    def call(self, key, name, prompt, least=80, **options):
         if key in self.done:
             return (self.folder / self.done[key]["file"]).read_text("utf8").strip()
         require(not self.cancel.is_set(), "Paused before the next request.")
@@ -495,6 +630,9 @@ class Run:
             raise Stop(
                 f"Request budget reached ({used} of {limit}). Resume and allow more requests to continue."
             )
+        template = prompt
+        guide, count = self.guidance()
+        prompt = template.replace(GUIDANCE_HERE, guide)
         require(
             len(prompt) < PROMPT_LIMIT, "Context too large for one request. Select fewer or shorter files."
         )
@@ -505,21 +643,37 @@ class Run:
         self.s.update(status="running", current=key)
         self.s.pop("reason", None)
         self.save()
-        read, web = access_of(self.c, self.member[name])
-        extra = {"root": self.root} if read else {}
-        raw, _, usage, model = self.service(name, prompt, self.folder, None, False, web, **extra)
+        read, web = self.access(name)
+        extra = ({"root": self.root} if read else {}) | options
+        try:
+            raw, _, usage, model = self.service(name, prompt, self.folder, None, False, web, **extra)
+        except Stop:
+            if self.cancel.is_set() or not self.redo.is_set():
+                raise
+            self.redo.clear()
+            self.log("Restarting this step with your comment")
+            return self.call(key, name, template, least, **options)
         if clients.TOOL_NOTE in (model or ""):
             self.log(
                 f"Warning   •   {self.name(name)} {model[model.index(clients.TOOL_NOTE):]}, although its tools are blocked"
             )
         try:
-            body = finish(raw)
+            body = finish(raw, least)
         except Stop:
             T.write(self.folder / f"Unfinished_{len(self.s['attempts']):02}.txt", raw or "")
             raise
         fn = f"{used+1:02}_{filename(key)}_{name.title()}.md"
         T.write(self.folder / fn, body + "\n")
-        r = dict(key=key, name=name, file=fn, sha=T.digest(body), usage=usage, model=model, origin="client")
+        r = dict(
+            key=key,
+            name=name,
+            file=fn,
+            sha=T.digest(body),
+            usage=usage,
+            model=model,
+            origin="client",
+            notes=count,
+        )
         self.s["results"].append(r)
         self.done[key] = r
         self.s["attempts"][-1].update(done=T.stamp())
@@ -546,12 +700,16 @@ class Run:
             raise Waiting("Waiting for your review: " + cp["title"] + ". Resume this review to answer.")
         choices = [o[0] for o in cp["options"]]
         require(answer.get("choice") in choices, "Unknown checkpoint answer.")
+        answer_files = [str(f) for f in answer.get("files") or []]
         answer = dict(
             choice=answer["choice"],
             comment=str(answer.get("comment") or "").strip()[:20000],
             auto=bool(answer.get("auto")),
             at=T.stamp(),
         )
+        if cp.get("files"):
+            offered = [f["file"] for f in cp["files"]]
+            answer["files"] = [f for f in answer_files if f in offered]
         self.s["owner"][key] = answer
         self.s.update(status="partial", current=None)
         self.s.pop("reason", None)
@@ -569,12 +727,12 @@ class Run:
 
     # ----- prompts -----
     def scope(self, name):
-        read, web = access_of(self.c, self.member[name])
+        read, web = self.access(name)
         parts = []
         if read:
             parts.append(
                 (
-                    "You may open any file on the project map when you need more than the text below, such as figures, data or an earlier version. "
+                    "Open the files you need from the project map yourself, such as a full document, figures, data or an earlier version. "
                     if self.c.get("continuing")
                     else "You may read files in the project folder to check facts. "
                 )
@@ -583,20 +741,21 @@ class Run:
         else:
             parts.append("Use only the supplied material and the files' text below. Do not read other files.")
         parts.append(
-            "You may use web search for public, non-confidential checks only, with source URLs for facts you verified. If search is unavailable, say so."
+            "You may search the web and open public pages for public, non-confidential checks only, with source URLs for facts you verified. "
+            "Never put the project's own text, names or ideas in a web address or search. If a page cannot be opened, say so."
             if web
             else "No external search. Say what still needs checking."
         )
         return " ".join(parts)
 
     def prompt(self, name, k, kind, parts, work):
-        st = self.stages[k]
         c = self.c
         m = self.member[name]
         head = [
             f"Request type: {kind}",
             f"You are {m['name']}, one of {COUNT[len(self.seats)]} AI council members ({T.listed(self.name(a) for a in self.seats)}) "
-            "working for the project owner. No member is in charge: the stronger work is kept, whoever wrote it. Quality matters more than brevity."
+            "working for the project owner. No member is in charge: the stronger work is kept, whoever wrote it. "
+            + SCOPE_RULE
             + (
                 " You write no version of your own. Your job is to judge, advise and check, so be thorough and impartial."
                 if m["role"] == "advise"
@@ -611,15 +770,26 @@ class Run:
         focus = (m.get("focus") or "").strip()
         if focus:
             head += ["The owner asked you to give extra attention to:", focus]
-        head += [
-            f"Stage {k+1} of {len(self.stages)}: {st['title']}",
-            "This stage must deliver: " + st["task"],
-            self.scope(name),
-            RULES,
-        ]
+        if k < 0:
+            head += [
+                "This is the briefing before the first stage. The stages will be:",
+                "\n".join(f"{i+1}. {x['title']}: {x['task']}" for i, x in enumerate(self.stages)),
+            ]
+        else:
+            st = self.stages[k]
+            head += [
+                f"Stage {k+1} of {len(self.stages)}: {st['title']}",
+                "This stage must deliver: " + st["task"],
+            ]
+        head += [self.scope(name), RULES]
         if self.c.get("continuing"):
             head.append(CONTINUE_RULE)
-        context = []
+        context = [GUIDANCE_HERE]
+        if self.brief:
+            context.append(
+                "BRIEF AGREED WITH THE OWNER BEFORE THE WORK STARTED. It settles what to deliver, the limits and what is out of scope.\n"
+                + self.brief
+            )
         if self.notes:
             context.append("OWNER NOTES\n" + "\n\n".join(self.notes))
         if self.finals:
@@ -627,7 +797,16 @@ class Run:
                 "AGREED RESULTS OF EARLIER STAGES\n"
                 + "\n\n".join(f"STAGE {i+1}  {t}\n{x}" for i, (t, x) in enumerate(self.finals))
             )
-        context.append("MATERIALS\n" + (self.text or "(brief only)"))
+        if k < 0 and self.access(name)[0] and not c.get("continuing"):
+            context.append(self.map())
+        context.append(
+            "MATERIALS\n"
+            + (
+                self.text or "(none: only the task above and the files you open yourself)"
+                if self.access(name)[0]
+                else self.text or "(brief only)"
+            )
+        )
         return "\n\n".join(
             ["\n".join(head)]
             + context
@@ -683,6 +862,13 @@ class Run:
         )
         return self.prompt(n, k, "BLIND REVIEW", versions, work)
 
+    @staticmethod
+    def size(text, what):
+        return (
+            f"\nSize: the {what} has {len(text):,} characters. Stay at or below that, within any limit in the task, the brief or the owner's "
+            "guidance. Make room for what you add by cutting what matters least. Go over only where an accepted correction cannot fit, and say why."
+        )
+
     def reviewed(self, reviews, note=""):
         return [f"REVIEW BY {self.name(n).upper()}{note}\n{body}" for n, body in reviews.items()]
 
@@ -703,10 +889,12 @@ class Run:
         work = (
             f"{self.vname(base)} was chosen as the base because {why}. Produce the agreed final for this stage. Start from the base, fix "
             "every valid MUST-FIX problem raised against it, and merge the worthwhile details from the other versions and the reviewers' advice. "
+            "Merging is choosing, not adding: take a detail only if the result would be worse without it, and drop something weaker for it. "
             "Credit contributions accurately.\nUse these headings:\n## Final — the complete stage deliverable, ready to use, not a list of changes.\n"
             "## Decision log — a table: Point | Adopted from | Decision | Reason. Include suggestions you rejected and why.\n"
             + QUESTION_RULE
             + (WEIGH_RULE if self.q else "")
+            + self.size(without(final_of(drafts[base]), "self-check"), "base")
         )
         return self.prompt(a, k, "MERGE", parts, work)
 
@@ -723,6 +911,7 @@ class Run:
             "and the precise fix. Raise only material problems, not style. Write None if you have none.\n"
             + QUESTION_RULE
             + (EVIDENCE_RULE if self.q else "")
+            + SCOPE_CHECK
             + "\nThen end with the line VERDICT: AGREE (no material objections) or VERDICT: OBJECT, before END_REVIEW."
         )
         return self.prompt(n, k, "CHECK", parts, work)
@@ -743,6 +932,7 @@ class Run:
             "## Objections — numbered, each with the exact passage, why it is still wrong or weaker, and the precise fix. Write None if you have none.\n"
             + QUESTION_RULE
             + EVIDENCE_RULE
+            + SCOPE_CHECK
             + "\nThen end with the line VERDICT: AGREE (no material objections remain) or VERDICT: OBJECT, before END_REVIEW."
         )
         return self.prompt(n, k, "RECHECK", ["CURRENT FINAL\n" + current] + past, work)
@@ -754,6 +944,7 @@ class Run:
             "Use these headings:\n## Final — the complete revised deliverable.\n## Responses to objections — a table: Member | Objection | Conceded or kept | Reason.\n"
             + QUESTION_RULE
             + (WEIGH_RULE + " Do not concede only to end the discussion." if self.q else "")
+            + self.size(final_of(merged), "current final")
         )
         return self.prompt(
             n,
@@ -773,6 +964,7 @@ class Run:
             "and the fix. Write None if there are none.\n"
             + QUESTION_RULE
             + EVIDENCE_RULE
+            + SCOPE_CHECK
             + "\nThen end with the line AUDIT: PASS (no remaining must-fix) or AUDIT: FIX, before END_REVIEW."
         )
         return self.prompt(n, k, "FINAL AUDIT", ["FINAL TO AUDIT\n" + final], work)
@@ -787,6 +979,7 @@ class Run:
             "## Change log — what you changed for each audit point, and what you kept and why.\n"
             + QUESTION_RULE
             + WEIGH_RULE
+            + self.size(final, "current final")
         )
         return self.prompt(n, k, "CORRECTION AFTER AUDIT", parts, work)
 
@@ -829,7 +1022,329 @@ class Run:
             + QUESTION_RULE,
         )
 
+    def p_guide(self, n, k, final, notes):
+        return self.prompt(
+            n,
+            k,
+            "REVISION WITH THE OWNER'S GUIDANCE",
+            ["CURRENT AGREED RESULT\n" + final],
+            "The owner sent guidance after this result was written. The newest: "
+            + " / ".join(x["text"] for x in notes)
+            + "\nApply it to the result and keep everything it does not touch. If it asks for less, cut.\nUse these headings:\n"
+            "## Final — the complete revised deliverable.\n## Change log — what you changed for each comment.\n"
+            + QUESTION_RULE,
+        )
+
+    # ----- the briefing before the first stage -----
+    def map(self):
+        import scan
+
+        return scan.project_map(self.root)
+
+    def probe(self):
+        """A line from one of the project's files that a member can only know by opening it: (file, beginning, line)."""
+        import scan
+
+        files, _ = scan.walk(self.root)
+        files = [
+            f
+            for f in files
+            if Path(f["file"]).suffix.lower() in (".md", ".txt", ".tex", ".csv", ".rst")
+            and 60 < f["size"] < 400_000
+        ]
+        for f in sorted(files, key=lambda f: (scan.is_old(f["file"]), -f["time"], f["file"]))[:12]:
+            try:
+                lines = [x.strip() for x in T.source(self.root, f["file"]).splitlines()]
+            except Exception:
+                continue
+            good = [
+                x
+                for x in lines
+                if 45 <= len(x) <= 400
+                and len(x.split()) > 5
+                and x[:24]
+                and sum(y.startswith(x[:24]) for y in lines) == 1
+            ]
+            if good:
+                return f["file"], good[len(good) // 2][:24], good[len(good) // 2]
+        return None
+
+    @staticmethod
+    def proved(body, line):
+        plain = lambda x: re.sub(r"[\W_]+", " ", x).strip().lower()
+        return plain(line) in plain(body)
+
+    def check_access(self, rec):
+        """Every member with folder access opens a real file before any work starts. If one cannot, the work waits."""
+        readers = [n for n in self.seats if self.access(n)[0]]
+        if readers and "probe" not in self.s:
+            self.s["probe"] = self.probe()
+            self.save()
+        if not readers or not self.s["probe"]:
+            return
+        path, begin, line = self.s["probe"]
+        for n in readers:
+            m = 0
+            while True:
+                num = str(m) if m else ""
+                key = f"s0.access{num}.{n}"
+                old = key in self.done
+                body = self.call(
+                    key,
+                    n,
+                    "Request type: ACCESS CHECK\nBefore the council starts, show that you can open this project's files. The project folder is "
+                    f"your current folder.\n1. Open the file {path} with your file or shell tool.\n2. Find the line that begins with: {begin}\n"
+                    "3. Copy that whole line exactly.\nDo not guess and do not change anything.\nUse these headings:\n## Line — the copied line. If the "
+                    "file could not be opened, write COULD NOT OPEN and the exact error.\n## Files — the names of up to ten other files you can see in "
+                    "the folder.\nFinish with the exact line END_REVIEW.",
+                    least=8,
+                    effort="low",
+                )
+                if self.proved(body, line):
+                    rec.append(f"- {self.name(n)} opened the project's files.")
+                    break
+                if self.other_sandbox(n):
+                    m += 1
+                    continue
+                why = re.sub(r"\s+", " ", (section(body, "line") or body).split("\n#")[0])[:400]
+                rec.append(f"- {self.name(n)} could not open the project's files: {why}")
+                say = f"{self.name(n)} cannot open the files in your project folder, so it would work without them."
+                if self.c["checkpoints"] == "Off":
+                    if old:  # resumed after a failed try: try again
+                        m += 1
+                        continue
+                    raise Stop(
+                        say
+                        + " Nothing was drafted. Fix its access and resume, or untick folder access and share the files as text."
+                    )
+                ans = self.checkpoint(
+                    f"s0.files{num}.{n}",
+                    dict(
+                        title=f"{self.name(n)} cannot open your files",
+                        lead=say + " Nothing has been drafted yet.",
+                        summary=f"# {self.name(n)} cannot open your files\n\nIt was asked to open `{path}` and copy one line from it. It answered:\n\n> {why}\n\n"
+                        "Fix the cause and try again. If you go on, it sees only the files you shared as text.",
+                        options=[("retry", "Try again"), ("text", "Go on with the shared text only")],
+                        recommended="retry",
+                    ),
+                )
+                if ans["auto"]:
+                    del self.s["owner"][f"s0.files{num}.{n}"]
+                    self.save()
+                    raise Stop(say + " Nothing was drafted.")
+                if ans["choice"] == "text":
+                    self.textonly.add(n)
+                    rec.append(f"- You let {self.name(n)} go on with the shared text only.")
+                    break
+                m += 1
+
+    def other_sandbox(self, n):
+        """Codex on Windows has two sandboxes, and a computer may support only one. Try the other one, then ask."""
+        now = getattr(self.service, "sandbox", "")
+        if self.member[n]["provider"] != "codex" or not now:
+            return False
+        if self.s.get("sandbox"):  # both were refused: start again from the usual one next time
+            del self.s["sandbox"]
+            self.service.sandbox = clients.codex_sandbox()
+            self.save()
+            return False
+        self.service.sandbox = self.s["sandbox"] = next(x for x in clients.SANDBOXES if x != now)
+        self.save()
+        self.log(f"Commands were refused. Trying Codex's {self.service.sandbox} Windows sandbox")
+        return True
+
+    def p_read(self, n):
+        read = self.access(n)[0]
+        work = (
+            "Nothing is written yet. Prepare the work as a careful expert would before taking on the job. "
+            + (
+                "Go through the project map and open every current file that bears on the task, yourself and in full, the newest first. Do not rely on file "
+                "names. Skip files the map lists as older unless you need them. "
+                if read
+                else "Read all the materials below. "
+            )
+            + "Then report in at most 900 words.\nUse these headings:\n"
+            "## Files — a table: File | Opened in full, in part or not | What it settles. Say plainly what you could not open.\n"
+            "## What the owner wants — the deliverable, its form and size, and every limit, from the task and the owner's own files. Quote the words that set a limit.\n"
+            + (
+                "## Where it stands — what is finished, decided and open, and the possible next steps, best first.\n"
+                if self.c.get("continuing")
+                else ""
+            )
+            + "## Facts and decisions — what the work must respect or can build on, each with its source file. Include any fact that would change the approach.\n"
+            "## Conflicts — where two files disagree, and which one is newer.\n"
+            "## Missing — what you need and do not have. Give exact paths of project files that every member should have in full.\n"
+            "## Focus — the one or two things where the effort helps the owner most, and what to leave out.\n"
+            "## Questions for the owner — what a good consultant would ask before starting: only questions whose answer changes the work and that the files do "
+            "not answer. If the task leaves the goal, the scope, the size or the priority open, ask. At most six, the most important first. Number them; under "
+            "each, put two or three options on lines of their own as a), b), c) and mark one (recommended). Write None if there are none."
+        )
+        return self.prompt(n, -1, "READING", [], work)
+
+    def p_brief(self, n, readings, old="", comment=""):
+        work = (
+            (
+                "The owner commented on the brief above. Rewrite it so that it follows the comments, and ask only what is still open.\n"
+                if comment
+                else "Every member has read the project and reported above. Turn the reports into one brief that all members will work from and that the owner can "
+                "check in two minutes. Where reports disagree, open the file and settle it, or ask the owner.\n"
+            )
+            + "Use these headings:\n## Final — the brief, at most 600 words, with these parts: **Deliverable** (what exactly, in which form, and a firm maximum size: words, "
+            "pages or number of items). "
+            + ("**Where it stands**. " if self.c.get("continuing") else "")
+            + "**Must have**. **Leave out**. **Facts and decisions to respect**, each with its source file. **Focus**. **Checks**, five to eight "
+            "yes-or-no tests the final must pass, taken from the owner's own words where possible.\n"
+            "## Files for everyone — exact paths of project files that all members should get in full and that are not in the materials, one per line, the most "
+            "important first. Write None if there are none.\n"
+            "## Questions for the owner — merge the members' questions, drop repeats and anything the files answer. At most seven, the most important first"
+            + (
+                ", and first of all which next step to do unless the task names it"
+                if self.c.get("continuing")
+                else ""
+            )
+            + ". Number them; under each, put two or three options on lines of their own as a), b), c) and mark one (recommended). Write None if there are none."
+        )
+        parts = [f"READING REPORT BY {self.name(x).upper()}\n{t}" for x, t in readings.items()]
+        if comment:
+            parts += ["CURRENT BRIEF\n" + old, "OWNER'S COMMENTS\n" + comment]
+        return self.prompt(n, -1, "BRIEF REVISION" if comment else "BRIEF", parts, work)
+
+    def wanted(self, body):
+        """Files the members want everyone to have, if they are in the project, readable and not shared yet."""
+        out, room = [], 299_000 - len(self.text) - len(self.c["brief"])
+        for raw in section(body, "files for everyone").splitlines():
+            raw = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip(" |")
+            for cut in (None, " | ", " — ", " – ", " - ", ": ", " ("):
+                line = (raw.split(cut)[0] if cut else raw).strip().strip("`*\"' ").replace("\\", "/")
+                try:
+                    chars = len(T.source(self.root, line)) if line else 0
+                    break
+                except Exception:
+                    chars = 0
+            if not chars or len(out) >= 20 or line in self.c["files"] or any(f["file"] == line for f in out):
+                continue
+            fits = chars <= room
+            room -= chars if fits else 0
+            out.append(dict(file=line, chars=chars, fits=fits))
+        return out
+
+    def share(self, files):
+        """Add files the owner agreed to share to everyone's materials, with a copy and a checksum like the others."""
+        parts, room = [], 299_000 - len(self.text) - len(self.c["brief"])
+        for rel in files:
+            text = "DOCUMENT  " + rel + "\n" + T.source(self.root, rel)
+            if len(text) > room:
+                self.log(f"Not added, too long for the rest: {rel}. Members with folder access can open it")
+                continue
+            room -= len(text) + 2
+            parts.append(text)
+        if parts:
+            extra = "\n\n".join(parts)
+            T.write(self.folder / "Added_materials.md", extra + "\n")
+            self.s["added"] = T.digest(extra)
+            self.save()
+            self.text = "\n\n".join(x for x in (self.text, extra) if x)
+            self.log(f"Added {len(parts)} files to everyone's materials")
+
+    def briefing(self):
+        rec = ["## Before the work: the briefing"]
+        self.check_access(rec)
+        readings = {n: self.call(f"s0.read.{n}", n, self.p_read(n)) for n in self.seats}
+        lead = self.lead(0)
+        body = self.call("s0.brief", lead, self.p_brief(lead, readings))
+        m = 0
+        while True:
+            brief, qs, files = final_of(body), section(body, "questions for the owner"), self.wanted(body)
+            qs = "" if empty(qs) else qs
+            if self.c["checkpoints"] == "Off":
+                if qs:
+                    self.open.append(
+                        (-1, "Briefing", qs, "Not answered. The work used the recommended options.")
+                    )
+                break
+            options = [("continue", "Start the work with this brief")]
+            if m < REVISIONS:
+                options.append(("revise", "Rewrite the brief with my comments"))
+            head = ["# Before they start", "", "## The brief they will work from", brief]
+            if qs:
+                head[2:2] = ["## Questions for you", qs, ""]
+            for n in self.seats:
+                head += [
+                    "",
+                    f"## What {self.name(n)} read and found",
+                    without(readings[n], "questions for the owner"),
+                ]
+            ans = self.checkpoint(
+                f"s0.owner{m}",
+                dict(
+                    title="Before they start: check the brief"
+                    + (" and answer their questions" if qs else ""),
+                    lead="Nothing is drafted yet. This brief decides what they deliver, so correct anything that is wrong."
+                    + (" Questions you leave open use the recommended answer." if qs else ""),
+                    summary="\n".join(head),
+                    options=options,
+                    recommended="continue",
+                    questions=split_questions(qs),
+                    files=files,
+                ),
+            )
+            if ans["choice"] == "revise" and ans["comment"]:
+                rec += ["", f"### Your comments on the brief, round {m+1}", ans["comment"]]
+                m += 1
+                body = self.call(f"s0.brief{m+1}", lead, self.p_brief(lead, readings, body, ans["comment"]))
+                continue
+            if ans["comment"]:
+                self.notes.append(
+                    "The owner's answers and comments on the brief. They win over the brief:\n"
+                    + ans["comment"]
+                )
+                rec += ["", "### Your answers", ans["comment"]]
+            if qs:
+                self.notes.append(
+                    "Questions asked in the briefing. Where the owner gave no answer, the recommended option holds:\n"
+                    + qs
+                )
+                rec += ["", "### Their questions", qs]
+            if ans.get("files") and not self.s.get("added"):
+                self.share(ans["files"])
+            break
+        self.brief = brief
+        T.write(self.folder / "Brief.md", f"# Brief: {self.c['title']}\n\n{brief}\n")
+        self.records.append("\n".join(rec + ["", "### The brief", brief]))
+
     # ----- stages -----
+    def apply_guidance(self, k, r, final, qs):
+        """Comments that arrived after the final was last written still have to reach it."""
+        p = f"s{k+1}."
+        while True:
+            wrote = [
+                x
+                for x in self.s["results"]
+                if x["key"].startswith(p) and re.match(r"[a-z]+", x["key"][len(p) :]).group(0) in WRITERS
+            ]
+            seen = wrote[-1].get("notes", 0) if wrote else 0
+            notes = owner_notes(self.folder)
+            key = next(
+                (x["key"] for x in wrote if x["key"].startswith(p + "guide") and x["key"] not in r["guided"]),
+                None,
+            )
+            later = any(int(x["key"][1:].split(".")[0]) > k + 1 for x in self.s["results"])
+            if key is None and (len(notes) <= seen or later):
+                return final, qs
+            key = key or f"{p}guide{len(notes)}"
+            fresh = notes[seen:] or notes[-1:]
+            body = self.call(key, r["base"], self.p_guide(r["base"], k, final, fresh))
+            r["guided"].add(key)
+            final, qs = final_of(body), questions(body)
+            r["record"] += [
+                "",
+                "### Your guidance",
+                "\n".join("- " + x["text"] for x in fresh),
+                "",
+                f"### Changes by {self.name(r['base'])}",
+                section(body, "change log") or "(none listed)",
+            ]
+
     def letters(self, k):
         ids = self.ids()
         seed = hashlib.sha256(f"{self.folder.name}/{k}".encode()).hexdigest()
@@ -962,6 +1477,7 @@ class Run:
                 break
             last = self.call(f"{p}.respond{num}", a, self.p_respond(a, k, last, against))
             history.append((against, last))
+        grew = (len(final_of(merged)), len(final_of(last)))
         objection = bool(still)
         rec = [
             f"## Stage {k+1}: {st['title']}" + (" (Quality)" if self.q else ""),
@@ -983,6 +1499,11 @@ class Run:
         ]
         if owner:
             rec.append("- Your comment on the base: " + owner)
+        growth = ""
+        if grew[1] > GROWTH * grew[0]:
+            growth = f"It grew from {grew[0] // 1000} to {grew[1] // 1000} thousand characters while objections were answered. Check that it is still what you asked for."
+            rec.append("- " + growth)
+            self.log(growth)
         log = section(merged, "decision log")
         if log:
             rec += ["", "### Decision log", log]
@@ -1004,6 +1525,7 @@ class Run:
             questions=questions(last, *checks.values(), *extra),
             split=split,
             objection=objection,
+            growth=growth,
             record=rec,
             how=f"{self.vname(base)} was the base because {why}. "
             + (
@@ -1060,8 +1582,8 @@ class Run:
         st = self.stages[k]
         p = f"s{k+1}"
         r = self.quick(k) if st["quick"] else self.full(k)
-        final = r["final"]
-        qs = r["questions"]
+        r["guided"] = set()
+        final, qs = self.apply_guidance(k, r, r["final"], r["questions"])
         mode = self.c["checkpoints"]
         m = 0
         ended = False
@@ -1071,6 +1593,8 @@ class Run:
                 break
             if r["split"]:
                 reason = "The council did not agree on the best version."
+            elif r.get("growth"):
+                reason = r["growth"]
             elif r["objection"]:
                 reason = "A member still objected after the last round; the objections were answered but may still matter to you."
             elif qs:
@@ -1087,7 +1611,7 @@ class Run:
                 final = final_of(body)
                 qs = questions(body)
                 m += 1
-                r["split"] = r["objection"] = False
+                r["split"] = r["objection"] = r["growth"] = False
                 r["record"] += [
                     "",
                     f"### Your revision request {m}",
@@ -1096,6 +1620,7 @@ class Run:
                     f"### Changes by {self.name(r['base'])}",
                     section(body, "change log") or "(none listed)",
                 ]
+                final, qs = self.apply_guidance(k, r, final, qs)
                 if mode != "After every stage" and not qs:
                     break
                 continue
@@ -1119,6 +1644,8 @@ class Run:
             ended = ans["choice"] == "finish"
             qs = ""
             break
+        final, more = self.apply_guidance(k, r, final, "")  # comments sent while the question was open
+        qs = "\n\n".join(x for x in (qs, more) if x)
         if qs:
             self.open.append((k, st["title"], qs, "Not answered. Later stages used the recommended options."))
         self.records.append("\n".join(r["record"]))
@@ -1173,6 +1700,7 @@ class Run:
             summary="\n".join(text),
             options=options,
             recommended="continue",
+            questions=split_questions(qs),
             lead=reason
             + (
                 " Accepting uses the options marked (recommended) unless your comments say otherwise."
@@ -1186,6 +1714,8 @@ class Run:
         self.log("Saved in " + str(self.folder))
         self.log(describe(self.c))
         ended_at = len(self.stages) - 1
+        if self.c.get("briefing"):
+            self.briefing()
         for k, st in enumerate(self.stages):
             final, ended = self.stage(k)
             self.finals.append((st["title"], final))
@@ -1217,7 +1747,9 @@ class Run:
             T.write(
                 self.folder / "Open_Questions.md",
                 "# Open questions for you\n\n"
-                + "\n\n".join(f"## Stage {k+1}: {t}\n{note}\n\n{q}" for k, t, q, note in self.open)
+                + "\n\n".join(
+                    f"## {f'Stage {k+1}: {t}' if k >= 0 else t}\n{note}\n\n{q}" for k, t, q, note in self.open
+                )
                 + "\n",
             )
         self.s.update(
@@ -1233,7 +1765,7 @@ class Run:
         return self.s
 
 
-def run(folder, log=print, cancel=None, service=None, ask=None, expected=None):
+def run(folder, log=print, cancel=None, service=None, ask=None, expected=None, redo=None):
     folder = Path(folder).resolve(strict=True)
     cancel = cancel or threading.Event()
     require(folder.parent.name == "Team_Reviews", "Select a run inside Team_Reviews.")
@@ -1242,7 +1774,7 @@ def run(folder, log=print, cancel=None, service=None, ask=None, expected=None):
         if expected:
             require(T.signature(s) == expected, "The review changed since preview. Open it again.")
         require(s["status"] != "complete", "This review is already complete.")
-        eng = Run(folder, log, cancel, ask)
+        eng = Run(folder, log, cancel, ask, redo)
         try:
             if service is None:
                 members = clients.member_settings(eng.members)
@@ -1251,7 +1783,9 @@ def run(folder, log=print, cancel=None, service=None, ask=None, expected=None):
                     not clients.managed_offline(),
                     "This managed shell has networking disabled. Open the launcher on your own computer to run the live exchange. No prompt sent.",
                 )
-                service = clients.Service(bins, cancel, members=members)
+                service = clients.Service(bins, Either(cancel, eng.redo), members=members)
+                if eng.s.get("sandbox"):  # the Windows sandbox that worked for this review before
+                    service.sandbox = eng.s["sandbox"]
             eng.service = service
             return eng.go()
         except (Exception, KeyboardInterrupt) as ex:

@@ -9,7 +9,7 @@ from tkinter.scrolledtext import ScrolledText
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import team as T
 import peer as P
-import scan
+import scan, kinds
 from team import clients, require
 
 NAVY = "#152b42"
@@ -23,6 +23,7 @@ AMBER = "#894512"
 FONT = {"win32": "Segoe UI", "darwin": "Helvetica Neue"}.get(sys.platform, "Sans")
 APP = "Areopagus"
 INTS = ("calls", "share", "wait", "budget")
+KEEP = "Keep mine as…"  # last entry of the template list
 
 
 def label(p, text, size=10, bold=False, fg=NAVY, bg=PAPER, **k):
@@ -275,8 +276,9 @@ class Desk:
         self.seedrow = panel(a)
         label(self.seedrow, "Starts from a saved first reply", 9, True, GREEN).pack(side="left")
         self.action(self.seedrow, "Clear", self.clearseed).pack(side="right")
+        self.tick(a, "briefing", "Start with a briefing: read, then ask me (Peer mode)")
         self.tick(a, "folder", "Let Claude and Codex read the project folder (Peer mode)")
-        self.tick(a, "web", "Allow live web searches for public information")
+        self.tick(a, "web", "Allow web searches and public web pages")
         self.tick(a, "native", "Resume each client session by ID (turn modes)")
         self.tick(a, "early", "Finish early when both are ready (turn modes)")
         r = panel(b)
@@ -335,11 +337,12 @@ class Desk:
         label(r, "Template", 10, True).pack(side="left")
         box = ttk.Combobox(
             r,
-            values=list(T.TEMPLATES) + ["Custom"],
+            values=self.kinds_list(),
             state="readonly",
             textvariable=self.v["template"],
             font=(FONT, 10),
             width=17,
+            postcommand=lambda: box.configure(values=self.kinds_list()),
         )
         box.pack(side="left", padx=8)
         box.bind("<<ComboboxSelected>>", self.template)
@@ -396,6 +399,7 @@ class Desk:
             "budget",
             "checkpoints",
             "folder",
+            "briefing",
             "web",
             "quality",
         ):
@@ -471,19 +475,37 @@ class Desk:
         self.showmode()
         self.refresh()
 
+    @staticmethod
+    def kinds_list():
+        return list(kinds.every()) + ["Custom", KEEP]
+
     def template(self, event=None):
         name = self.v["template"].get()
-        if name not in T.TEMPLATES:
+        if name == KEEP:
+            return self.keepkind()
+        every = kinds.every()
+        if name not in every:
             return
         now = read(self.fields["stages"])
-        if now and now not in [x["stages"] for x in T.TEMPLATES.values()]:
+        if now and now not in [x["stages"] for x in every.values()]:
             if not messagebox.askyesno(
                 "Use template", "Replace your stages and criteria with the " + name + " template?"
             ):
                 return
-        put(self.fields["stages"], T.TEMPLATES[name]["stages"])
-        put(self.fields["criteria"], T.TEMPLATES[name]["criteria"])
+        put(self.fields["stages"], every[name]["stages"])
+        put(self.fields["criteria"], every[name]["criteria"])
         self.refresh()
+
+    def keepkind(self):
+        """Save the stages and criteria on this page as a kind of work for every project."""
+        self.v["template"].set("Custom")
+        name = simpledialog.askstring(
+            "Keep these stages", "Name this kind of work. It joins the list for every project.", parent=self.w
+        )
+        if name:
+            self.v["template"].set(
+                kinds.save(name, read(self.fields["stages"]), read(self.fields["criteria"]))
+            )
 
     def clearseed(self):
         self.v["seed"].set("")
@@ -888,6 +910,9 @@ class Desk:
             activebackground=PAPER,
             highlightthickness=0,
         ).pack(side="left")
+        self.guide = button(r, "Guide them", self.comment)
+        self.guide.pack(side="right")
+        self.guide["state"] = "disabled"
         self.bar = ttk.Progressbar(p, maximum=1, value=0)
         self.bar.pack(fill="x", padx=15, pady=4)
         self.log = field(p, 10)
@@ -1242,6 +1267,8 @@ class Desk:
         self.launch["text"] = "Preview & queue"
         self.selector["state"] = "disabled"
         self.halt["state"] = "normal"
+        self.running = folder
+        self.guide["state"] = "normal" if folder and (folder / "status.json").is_file() else "disabled"
         self.queueui()
         self.record(title, True)
 
@@ -1255,6 +1282,16 @@ class Desk:
                 self.events.put(("done", (folder, err)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def comment(self):
+        """Guide the council while it works. The next request carries the comment."""
+        require(self.busy and self.running, "Comments go to a review that is running.")
+        text = simpledialog.askstring(
+            "Guide them", "Your comment goes with the next request and every one after it:", parent=self.w
+        )
+        if text and text.strip():
+            P.add_note(self.running, text)
+            self.record("Your comment goes with the next request   •   " + text.strip()[:200])
 
     def stop(self):
         if self.busy:
@@ -1306,8 +1343,17 @@ class Desk:
             if choice == "revise" and not text:
                 messagebox.showinfo("Revise", "Write what should change in the comments box.", parent=win)
                 return
+            files = [f["file"] for f in cp.get("files") or [] if f["fits"]]
+            if files and choice != "revise":
+                listing = "\n".join(files[:12]) + (f"\nand {len(files) - 12} more" if len(files) > 12 else "")
+                if not messagebox.askyesno(
+                    "Share these files",
+                    "They ask to give every member these files in full:\n\n" + listing,
+                    parent=win,
+                ):
+                    files = []
             if not box["event"].is_set():
-                box["answer"] = dict(choice=choice, comment=text)
+                box["answer"] = dict(choice=choice, comment=text, files=files)
                 box["event"].set()
             win.destroy()
 
@@ -1393,6 +1439,7 @@ class Desk:
                     self.launch["text"] = "Preview & run"
                     self.selector["state"] = "readonly"
                     self.halt["state"] = "disabled"
+                    self.guide["state"] = "disabled"
                     if folder:
                         self.reload(folder)
                     if err:

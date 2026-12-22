@@ -24,7 +24,7 @@ button.bare{border-color:transparent;padding-inline:10px}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 input,select,textarea{width:100%;min-height:44px;padding:9px 12px;background:var(--deep);border:1px solid var(--line);border-radius:8px}
 textarea{resize:vertical;line-height:1.5;display:block}select{appearance:auto}
-input[type=checkbox]{width:22px;min-height:22px;height:22px;accent-color:var(--gold);flex:none;margin:1px 0 0}
+input[type=checkbox],input[type=radio]{width:22px;min-height:22px;height:22px;accent-color:var(--gold);flex:none;margin:1px 0 0}
 label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
 [hidden]{display:none!important}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.grow{flex:1 1 0}
@@ -59,7 +59,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     <div id="brand" class="title"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M1 30C9 28 12 17 18 15s9 9 15 15Z" fill="#1b2f4c"/><path d="M12 14h12v-2.4H12Zm1 1h2.2v7H13Zm3.9 0h2.2v7h-2.2Zm3.9 0H23v7h-2.200Z" fill="#c2b088"/><circle cx="18" cy="6" r="3.600" fill="#e0b655"/></svg><span>Areopagus</span></div>
     <button id="project"><b>Choose a project folder</b><span></span></button>
     <button id="continue" class="go">Continue project</button>
-    <button id="new">New review</button>
+    <button id="new">Setup for the next round</button>
     <nav id="runs" aria-label="Reviews in this project"></nav>
     <div id="tools"><button id="t-models" class="bare">Models</button><button id="t-accounts" class="bare">Check accounts</button><button id="t-engine" class="bare">Engine</button></div>
   </aside>
@@ -93,9 +93,23 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
       <div id="strip"><div id="state"><h2 id="s-title"></h2><p id="s-sub" class="soft small"></p><div id="meter"><i></i></div></div><div id="s-actions" class="row"></div></div>
 
       <style>
-      #ballot{background:var(--paper);color:var(--paperink);padding:22px clamp(16px,3vw,32px) 24px}
+      #guide{background:var(--rise);padding:14px clamp(16px,3vw,32px) 16px;display:grid;gap:10px}#guide[hidden]{display:none}#guide textarea{min-height:0}
+      #g-list{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:14px;color:var(--soft)}#g-list b{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+      </style>
+      <div id="guide" hidden>
+        <label><b>Guide them</b><textarea id="g-text" rows="2" placeholder="Say what to change, stop or focus on. Every request from now on carries it, and it wins over their earlier decisions."></textarea></label>
+        <div class="row"><button id="g-send">Send</button><button id="g-now">Send and restart the current step</button></div>
+        <ul id="g-list"></ul>
+      </div>
+
+      <style>
+      #ballot{color-scheme:light;background:var(--paper);color:var(--paperink);padding:22px clamp(16px,3vw,32px) 24px}
       #ballot h2{font-size:clamp(21px,2.4vw,27px)}#ballot .lead{font-weight:500;margin:8px 0 14px;max-width:76ch}
       #ballot .doc{max-height:min(46vh,460px);overflow-y:auto;background:#fffaf0;border:1px solid #d8c9a8;border-radius:8px;padding:6px 20px 18px}
+      #ballot .qs{margin:16px 0;padding:0;list-style:none;display:grid;gap:14px;counter-reset:q}#ballot .qs>li{background:#fffaf0;border:1px solid #d8c9a8;border-radius:8px;padding:14px 18px;counter-increment:q}
+      #ballot .qs p{font-weight:600;margin:0 0 8px;max-width:76ch}#ballot .qs p::before{content:counter(q) ". "}
+      #ballot .opt{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;margin:0;padding:7px 0;cursor:pointer;min-height:40px;align-items:start}#ballot .opt input{margin-top:4px}#ballot .opt em{font-style:normal;color:#6b5a34;font-size:14px}
+      #ballot input[type=text]{background:#fffdf8;border-color:#b9a87f;color:var(--paperink);margin-top:6px}#ballot .share{margin:16px 0}
       #ballot textarea{background:#fffdf8;border-color:#b9a87f}#ballot label{display:block;margin:14px 0}
       #ballot button{border-color:#8d7c54}#ballot button:hover{background:#e6dac0}#ballot button.go{background:#17263c;border-color:#17263c;color:var(--paper)}#ballot button.go:hover{background:#29405f}
       #ballot .vote{position:sticky;bottom:0;background:var(--paper);padding:12px 0;margin-bottom:-12px}
@@ -116,6 +130,10 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
       #ballot .doc th,#ballot .doc td{border-color:#d0bf98}#ballot .doc pre{background:#f1e6cf;border-color:#d0bf98}
       #replies button{width:100%;text-align:left;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:11px 4px;font-weight:400}
       #replies i{width:12px;height:12px;border-radius:50%}#replies small{color:var(--soft);font-size:14px}
+      #setup{display:grid;grid-template-columns:minmax(110px,170px) minmax(0,1fr);gap:0 24px;margin:0;max-width:980px}
+      #setup dt{color:var(--soft);font-size:15px;padding:13px 0;border-top:1px solid var(--line)}#setup dd{margin:0;padding:12px 0;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+      #setup ul,#setup ol{margin:0;padding-left:1.2em;display:grid;gap:7px;white-space:normal}#setup ul.seats{list-style:none;padding:0}#setup ul.seats i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:9px}
+      #setup .long{max-height:300px;overflow-y:auto}@media(max-width:620px){#setup{grid-template-columns:minmax(0,1fr)}#setup dt{padding-bottom:0}#setup dd{border-top:0;padding-top:4px}}
       #log{white-space:pre-wrap;font-size:15px;color:var(--soft);line-height:1.7;overflow-wrap:anywhere}
       </style>
       <div id="tabs" role="tablist" aria-label="Documents of this review"></div>
@@ -152,7 +170,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     #lists input{grid-row:span 2}#lists details{border-top:0;display:block}
     #plan{display:grid;gap:18px;position:sticky;top:16px}
     #plan ol{margin:0;padding-left:1.3em;display:grid;gap:7px}
-    #unfinished{background:var(--rise);border-radius:8px;padding:12px 16px;margin-top:16px}
+    #unfinished,#f-now{background:var(--rise);border-radius:8px;padding:12px 16px;margin-top:16px}
     #pickfoot{position:sticky;bottom:0;background:var(--deep);margin:auto calc(-1*clamp(16px,3vw,32px)) 0;padding:12px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}#pickfoot p{flex:1 1 280px}
     @media(max-width:1060px){#found{grid-template-columns:minmax(0,1fr)}#plan{position:static;order:-1}}
     </style>
@@ -165,10 +183,12 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
         <div id="plan">
           <label><b>What should they work on? (optional)</b><textarea id="p-goal" rows="4" placeholder="Leave it empty and they read the handovers first, then ask you which step to do."></textarea></label>
           <label class="check"><input id="p-folder" type="checkbox" checked><span>Let the Claude and Codex members open other files in this folder<br><span class="soft small">Read-only. They need it for figures and PDFs, and to look up older versions.</span></span></label>
-          <div><span class="cap">What happens</span><ol class="small">
-            <li>They agree on where the project stands and what is still open.</li>
-            <li>They do the next step you named, or ask you which one to do.</li>
+          <div><span class="cap">What happens</span><div id="p-own" class="small" hidden></div><ol id="p-steps" class="small">
+            <li>They check that they can open your files, then read the project.</li>
+            <li>They agree on a one-page brief and ask you their questions. Nobody drafts before you answer.</li>
+            <li>They do the step you named or chose.</li>
             <li>They write a handover, so the next session starts from it.</li></ol></div>
+          <p id="p-council" class="small"></p>
           <p class="soft small">Your project files are never changed. The result says what to replace and where.</p>
         </div>
       </div>
@@ -176,27 +196,30 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     </section>
 
     <section id="compose" hidden>
-      <h1 class="title">Put a question to the council</h1>
+      <h1 id="f-head" class="title">Put a question to the council</h1>
       <p id="f-lead" class="soft"></p>
+      <div id="f-now" class="row" hidden></div>
+      <div class="row" style="margin-top:14px"><button id="f-empty">Empty form</button><select id="f-from" aria-label="Copy the setup of an earlier round" style="width:auto;max-width:320px"></select></div>
       <div id="form">
         <div>
           <label><b>Name</b><input id="f-title" autocomplete="off"></label>
           <label><b>Task and what to deliver</b><textarea id="f-brief" rows="8" placeholder="Say what you want, for whom, and any limits. The clearer the task, the better the drafts."></textarea></label>
-          <div><span class="cap">Shared files</span><ul id="files"></ul><div class="row"><button id="f-add">Add files</button><input id="f-path" class="grow" aria-label="Paste a file path inside the project" placeholder="or paste a file path and press Enter"></div><p id="f-fileinfo" class="soft small" style="margin-top:7px">Text, Markdown, code, CSV, JSON, LaTeX or Word files from the project folder. Drawings and PDFs are not read.</p></div>
+          <div><span class="cap">Shared files</span><ul id="files"></ul><div class="row"><button id="f-latest" hidden>Find the latest work again</button><button id="f-add">Add files</button><input id="f-path" class="grow" aria-label="Paste a file path inside the project" placeholder="or paste a file path and press Enter"></div><p id="f-fileinfo" class="soft small" style="margin-top:7px">Text, Markdown, code, CSV, JSON, LaTeX or Word files from the project folder. Drawings and PDFs are not read.</p></div>
           <label><b>Quality criteria</b><textarea id="f-criteria" rows="4"></textarea></label>
         </div>
         <div>
           <div><span class="cap" id="cap-c">Council</span><ul id="seats" aria-labelledby="cap-c"></ul>
             <div class="row" style="margin-top:10px"><div id="f-share" class="chips" role="group" aria-label="Who writes a draft"></div><button id="f-seat">Add a member</button></div>
             <p id="f-seatinfo" class="soft small" style="margin-top:8px"></p></div>
-          <div><span class="cap" id="cap-t">Kind of work</span><div id="f-templates" class="chips" role="group" aria-labelledby="cap-t"></div></div>
+          <div><span class="cap" id="cap-t">Kind of work</span><div id="f-templates" class="chips" role="group" aria-labelledby="cap-t"></div><div id="f-kind" class="row small" style="margin-top:8px" hidden></div></div>
           <label><b>Stages, one per line as Title: what it delivers</b><textarea id="f-stages" rows="5"></textarea><span class="soft small">Add (quick) after a title for a cheaper stage: one drafts, the other reviews.</span></label>
           <div><span class="cap" id="cap-l">Level</span><div id="f-level" class="chips" role="group" aria-labelledby="cap-l"></div><p class="soft small" style="margin-top:7px">Quality: two versions from each drafting member, up to three rounds of objections, a fresh audit by everyone. Standard: one version each, one round.</p></div>
+          <label class="check" id="f-briefrow"><input id="f-briefing" type="checkbox"><span>Start with a briefing<br><span class="soft small">They prove they can open your files, read the project, agree on a one-page brief and ask you questions. Nobody drafts before you answer.</span></span></label>
           <label><b>When to ask you</b><select id="f-checkpoints"></select></label>
           <div class="two"><label><b>Continue alone after (minutes)</b><input id="f-wait" type="number" min="0" max="720" step="5"></label><label><b>Request budget</b><input id="f-budget" type="number" min="3" max="300"></label></div>
           <p class="soft small" style="margin-top:-10px">0 minutes means it waits for you. The review stops at the budget and asks before using more.</p>
           <label class="check"><input id="f-folder" type="checkbox"><span>Let the Claude and Codex members read the whole project folder<br><span class="soft small">Read-only, to check facts. Off by default.</span></span></label>
-          <label class="check"><input id="f-web" type="checkbox"><span>Allow web searches for public information<br><span class="soft small">Search words can reveal what you are working on.</span></span></label>
+          <label class="check"><input id="f-web" type="checkbox"><span>Allow web searches and public web pages<br><span class="soft small">Search words and addresses can reveal what you are working on. Leave it off for unpublished work unless they need public sources.</span></span></label>
           <details><summary>Lead and extra focus</summary>
             <label><b>Lead for quick stages and full ties</b><select id="f-editor"></select></label>
             <div id="f-focus" style="display:grid;gap:14px"></div>
@@ -418,7 +441,7 @@ class Engine {
 const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
 const SAMPLE = {
   hello: {
-    protocol: 3, recent: [], max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
+    protocol: 5, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
     checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
     choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]], gemini: [["Gemini 4 Neon", "gemini-4-neon"], ["Gemini 4 Carbon", "gemini-4-carbon"]] },
     efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"], gemini_effort: ["", "low", "medium", "high", "xhigh"] },
@@ -428,7 +451,7 @@ const SAMPLE = {
       Content: { criteria: "Fits the stated audience, platform, length and voice. One clear main point.", stages: "Angles: Three or four different angles. Recommend one.\nDraft: The complete piece for the chosen angle.\nEdit (quick): Tighten it and list every fact to check." },
       Paper: { criteria: "Clear contribution. Every claim supported by the supplied evidence.", stages: "Argument and outline: Research question, contribution and a section-by-section outline.\nFull draft: The complete paper.\nRevision (quick): Tighten it and list every citation to check." },
     },
-    defaults: { title: "New project", brief: "", claude: "", codex: "", mode: "Peer", calls: 6, share: 50, editor: "auto", native: true, web: false, early: true, files: [], seed: "", template: "General", stages: "Result: Deliver the complete requested work.", criteria: "Correct, complete and specific to the brief. States assumptions. No invented facts, sources or data.", folder: false, checkpoints: "When they disagree or need me", wait: 0, budget: 60, quality: "Quality", claude_model: "", codex_model: "", members: [{ provider: "claude", model: "claude-fable-5-2", role: "draft" }, { provider: "codex", model: "gpt-6.3-astra", role: "draft" }, { provider: "claude", model: "claude-opus-5-6", role: "advise" }] },
+    defaults: { title: "New project", brief: "", claude: "", codex: "", mode: "Peer", calls: 6, share: 50, editor: "auto", native: true, web: false, early: true, files: [], seed: "", template: "General", stages: "Result: Deliver the complete requested work.", criteria: "Correct, complete and specific to the brief. States assumptions. No invented facts, sources or data.", folder: false, briefing: true, checkpoints: "When they disagree or need me", wait: 0, budget: 60, quality: "Quality", claude_model: "", codex_model: "", members: [{ provider: "claude", model: "claude-fable-5-2", role: "draft" }, { provider: "codex", model: "gpt-6.3-astra", role: "draft" }, { provider: "claude", model: "claude-opus-5-6", role: "advise" }] },
   },
   ask: {
     key: "s1.base", folder: "sample-1", title: "Stage 1 Outline: choose the base version", wait: 0, recommended: "astra2",
@@ -438,14 +461,18 @@ const SAMPLE = {
   },
   runs: {
     "sample-1": {
-      peer: true, title: "Library roof garden proposal", status: "waiting", live: true, level: "Quality", done: 7, planned: 50, budget: 60, reason: "", created: T1, files: [],
+      brief: "A proposal to the city library board for a roof garden that readers can use from May to October. Six pages at most, with a budget and a plan for who looks after it.", kind: "Proposal", used: ["Roof_garden_plan_RevD.md", "Budget.csv", "inputs/Building_rules.md"],
+      criteria: "Answers every requirement of the board's call. Clear problem, goals, plan and budget. No invented facts, numbers or references.",
+      tasks: { Outline: "The problem, goals, approach, plan, risks and the evidence each section needs.", "Full proposal": "Write the complete proposal from the agreed outline.", "Requirements check": "Check the proposal against every stated requirement and fix gaps; list anything the owner must supply." },
+      peer: true, title: "Library roof garden proposal", status: "waiting", live: true, level: "Quality", briefing: true, folder_access: true, notes: [{ at: "2026-12-21T09:52:00", text: "Six pages at most. Put the budget table on page two.", used: 13 }], done: 14, planned: 58, budget: 60, reason: "", created: T1, files: ["Brief.md"],
       council: [{ id: "fable", name: "Fable 5.2", short: "Fable", provider: "claude", role: "draft" }, { id: "astra", name: "GPT-6.3 Astra", short: "Astra", provider: "codex", role: "draft" }, { id: "opus", name: "Opus 5.6", short: "Opus", provider: "claude", role: "advise" }],
-      stages: [{ title: "Outline" }, { title: "Full proposal" }, { title: "Requirements check", quick: true }], lead: ["fable", "astra", "fable"], owner: {}, current: null,
+      stages: [{ title: "Outline" }, { title: "Full proposal" }, { title: "Requirements check", quick: true }], lead: ["fable", "astra", "fable"], owner: { "s0.owner0": { choice: "continue", comment: "Six pages. The board decides in March." } }, current: null,
       votes: [{ stage: 0, by: "fable", order: ["astra2", "fable", "fable2", "astra"] }, { stage: 0, by: "astra", order: ["fable", "astra2", "fable2", "astra"] }, { stage: 0, by: "opus", order: ["fable2", "astra2", "fable", "astra"] }],
-      replies: [["s1.draft.fable", "fable", "independent draft"], ["s1.draft.astra", "astra", "independent draft"], ["s1.draft2.fable", "fable", "second independent draft"], ["s1.draft2.astra", "astra", "second independent draft"], ["s1.review.fable", "fable", "blind review of the versions"], ["s1.review.astra", "astra", "blind review of the versions"], ["s1.review.opus", "opus", "blind review of the versions"]]
-        .map(([key, name, l], i) => ({ key, name, file: key, label: "Stage 1 Outline: " + l, model: name, tokens_out: 2100 + 340 * i })),
+      replies: [...["fable", "astra", "opus"].map(x => ["s0.access." + x, x, "opening a project file"]), ...["fable", "astra", "opus"].map(x => ["s0.read." + x, x, "reading the project"]), ["s0.brief", "fable", "the brief and questions"], ["s1.draft.fable", "fable", "independent draft"], ["s1.draft.astra", "astra", "independent draft"], ["s1.draft2.fable", "fable", "second independent draft"], ["s1.draft2.astra", "astra", "second independent draft"], ["s1.review.fable", "fable", "blind review of the versions"], ["s1.review.astra", "astra", "blind review of the versions"], ["s1.review.opus", "opus", "blind review of the versions"]]
+        .map(([key, name, l], i) => ({ key, name, file: key, label: (key.startsWith("s0") ? "Briefing: " : "Stage 1 Outline: ") + l, model: name, tokens_out: 2100 + 340 * i })),
     },
     "sample-2": {
+      brief: "Ten names for a monthly reading club at a small bookshop, then the best three with a reason.", kind: "Brainstorm", used: [], criteria: "Names are clearly different from each other and easy to say.", tasks: { Shortlist: "Group the ideas, then pick the three strongest with a reason for each." },
       peer: true, title: "Names for the reading club", status: "complete", live: false, level: "Standard", done: 7, planned: 7, budget: 60, reason: "", created: "2026-12-20T16:40:00", files: ["Final.md"],
       council: [{ id: "claude", name: "Claude", short: "Claude", provider: "claude", role: "draft" }, { id: "codex", name: "Codex", short: "Codex", provider: "codex", role: "draft" }],
       stages: [{ title: "Shortlist" }], lead: ["claude"], owner: { "s1.owner0": { choice: "continue", comment: "" } }, current: null,
@@ -472,12 +499,19 @@ const sampleEngine = {
     if (cmd === "runs") return runs();
     if (cmd === "run") return { ...SAMPLE.runs[a.folder], folder: a.folder };
     if (cmd === "scan") return SAMPLE.scan;
+    if (cmd === "kinds") { const k = SAMPLE.hello.kinds; if (a.save) k[a.save.name] = { stages: a.save.stages, criteria: a.save.criteria }; if (a.remove) delete k[a.remove]; return { kinds: { ...k }, name: a.save?.name || "" }; }
+    if (cmd === "setup") {
+      const x = SAMPLE.runs[a.folder], d = SAMPLE.hello.defaults, stages = x.stages.map(y => ({ title: y.title, quick: !!y.quick, task: x.tasks[y.title] }));
+      const config = { ...d, title: x.title, brief: x.brief, quality: x.level, criteria: x.criteria, template: x.kind, budget: x.budget, files: x.used, members: x.council.map(m => ({ provider: m.provider, role: m.role, model: d.members.find(y => modelName(y.provider, y.model) === m.name)?.model || "" })), stages: stages.map(y => `${y.title}${y.quick ? " (quick)" : ""}: ${y.task}`).join("\n") };
+      return { root: ROOT, peer: true, mode: "Peer", level: x.level, settings: config, stages, members: x.council.map((m, i) => ({ ...m, model: config.members[i].model, effort: "xhigh", focus: "" })), config };
+    }
     if (cmd === "continue") return { config: { ...SAMPLE.hello.defaults, continuing: true, title: a.goal.split("\n")[0].slice(0, 57) || "Continue Sample project", brief: "Continue this project from where it was left.\n\n" + a.goal, files: a.files, folder: a.folder, template: "Custom", criteria: "Builds on the latest versions and settled decisions instead of starting over.", stages: "Where it stands (quick): What is finished, decided and open, with two or three possible next steps.\nNext step: Do the step the owner named or chose, completely.\nHandover (quick): What the next session needs to start from." } };
     if (cmd === "file") return a.name === "Final.md" ? SAMPLE.file : "The sample does not include this reply.";
     if (cmd === "models" && !a.save) return SAMPLE.hello.models;
     if (cmd === "estimate") {
       const st = a.config.stages.split("\n").filter(x => x.trim()), q = a.config.quality === "Quality", ms = a.config.members, n = ms.length, d = ms.filter(m => m.role === "draft").length;
       let lo = 0, hi = 0;
+      if (a.config.briefing) { lo = (a.config.folder ? ms.filter(m => m.provider !== "gemini").length : 0) + n + 1; hi = lo + 1; }
       for (const x of st) {
         if (/\(quick\)/i.test(x.split(":")[0])) { lo += n + (q ? n : 0); hi += n + 1 + (q ? n + 1 : 0); }
         else { lo += (q ? 2 : 1) * d + n + 1 + n - 1 + (q ? n : 0); hi += (q ? 2 : 1) * d + n + 1 + (q ? 3 * n + n + 1 : n); }
@@ -498,6 +532,7 @@ const sameRun = f => S.run && S.run.folder === f;
 const asks = f => S.ask && S.ask.folder === f;
 
 function show(view) {
+  if (S.view !== view) { scrollTo(0, 0); $("main").scrollTop = 0; }
   S.view = view;
   for (const v of ["run", "pick", "compose", "gate"]) $(v).hidden = v !== view;
   $("side").hidden = false;
@@ -506,7 +541,7 @@ function show(view) {
 
 // ---------- side bar ----------
 function statusWord(r) {
-  if (asks(r.folder)) return "needs your vote";
+  if (asks(r.folder)) return S.ask.key.startsWith("s0.") ? "needs your answer" : "needs your vote";
   if (r.live) return `working, ${r.done} of about ${r.planned}`;
   if (r.queued || S.waiting.includes(r.folder)) return "in the queue";
   if (r.status === "complete") return "complete";
@@ -520,7 +555,7 @@ function renderRuns() {
   put($("runs"), ...(S.runs.length ? S.runs.map(r => h("button", { "aria-current": S.view === "run" && sameRun(r.folder) ? "true" : null, onclick: guard(() => openRun(r.folder)) },
     h("i", { class: asks(r.folder) ? "asks" : r.live ? "live" : r.status === "complete" ? "complete" : "" }), h("b", { text: r.title }), h("small", { text: `${when(r.created)}${r.created ? " · " : ""}${statusWord(r)}` }))) : [h("p", { class: "soft small", style: "padding:6px", text: S.root ? "No reviews in this project yet." : "Choose a folder to see its reviews." })]));
 }
-async function refreshRuns() { if (S.root) S.runs = await call("runs", { root: S.root }); renderRuns(); }
+async function refreshRuns() { if (S.root) S.runs = await call("runs", { root: S.root }); renderRuns(); if (S.config && document.activeElement !== $("f-from")) renderNow(); }
 async function openProject(root) {
   const d = await call("open", { root });
   Object.assign(S, { root: d.root, name: d.name, runs: d.runs, profiles: d.profiles });
@@ -530,7 +565,7 @@ async function openProject(root) {
 async function chooseProject() {
   if (engine.sample) return toast("This is a sample. Choose your own folders in the installed app.");
   const input = h("input", { id: "d-root", placeholder: "or paste a folder path", value: "" });
-  const go = guard(async path => { if (!path) return; path = path.replace(/^"|"$/g, ""); await openProject(path); $("dlg").close(); await loadConfig(freshConfig()); await continueView(true); });
+  const go = guard(async path => { if (!path) return; path = path.replace(/^"|"$/g, ""); await openProject(path); $("dlg").close(); await loadConfig(await projectConfig()); await continueView(true); });
   dialog("Choose a project folder", [
     h("p", { class: "soft", text: "They look for the latest work and handovers in it. Files are shared only from inside this folder, and reviews are saved in its Team_Reviews folder." }),
     engine.hello.recent.length ? h("div", { class: "chips" }, engine.hello.recent.slice(0, 8).map(r => h("button", { type: "button", title: r, text: r.split(/[\\/]/).pop(), onclick: () => go(r) }))) : null,
@@ -623,18 +658,36 @@ async function continueView(auto) {
   const u = d.unfinished.filter(x => x.peer && !S.waiting.includes(x.folder))[0];
   $("unfinished").hidden = !u;
   if (u) put($("unfinished"), h("span", { class: "grow", text: `“${u.title}” was not finished.` }), h("button", { text: "Open it", onclick: guard(() => openRun(u.folder)) }));
-  pickSize(); show("pick");
+  renderPlan(); pickSize(); show("pick");
+}
+// stages rewritten on the setup page for continuing this project are used again next time
+const ownSteps = () => !!(S.config.continuing && engine.hello.continuing && S.config.stages.trim() && S.config.stages.trim() !== engine.hello.continuing.stages.trim());
+function renderPlan() {
+  const own = ownSteps(), c = S.config; $("p-steps").hidden = own; $("p-own").hidden = !own;
+  if (own) put($("p-own"), h("p", { style: "margin-bottom:8px", text: `Your own stages for this project: ${c.stages.split("\n").filter(x => x.trim()).map(x => x.split(":")[0].trim()).join(", then ")}.` }), h("button", { type: "button", text: "Use the usual steps", onclick: () => { useKind(GOON, engine.hello.continuing); renderPlan(); } }));
+  $("p-council").textContent = `Council: ${list(c.members.map(m => `${memberLabel(m)} ${m.role === "draft" ? "drafts" : "only advises"}`))}. ${c.quality} level.`;
 }
 async function continueConfig() {
   const files = [...$("lists").querySelectorAll("input:checked")].map(x => x.value);
   const d = await call("continue", { root: S.root, files, goal: $("p-goal").value, folder: $("p-folder").checked });
-  const keep = S.config.continuing ? S.config : engine.hello.defaults; // a council chosen on the setup page stays
-  await loadConfig({ ...d.config, members: keep.members, quality: keep.quality, checkpoints: keep.checkpoints, wait: keep.wait, budget: keep.budget });
+  // the council and limits set for this project stay, and so do stages that were rewritten for continuing it
+  await loadConfig({ ...d.config, ...some(S.config, [...KEEP, ...(ownSteps() ? ["stages", "criteria", "template"] : [])]) });
 }
 
 // ---------- set up a review ----------
-const TEXTS = ["title", "brief", "criteria", "stages"], NUM = ["wait", "budget"], TICK = ["folder", "web"];
+const TEXTS = ["title", "brief", "criteria", "stages"], NUM = ["wait", "budget"], TICK = ["folder", "web", "briefing"];
 let estimateTimer;
+// Every project keeps its own setup for the next round. It is separate from the copy that a running review uses.
+const KEEP = ["members", "quality", "checkpoints", "wait", "budget", "editor", "web", "briefing"];
+const some = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const parsed = k => { try { return JSON.parse(store.get(k) || "null"); } catch { return null; } };
+async function projectConfig() {
+  const old = parsed("draft"), mine = parsed("next:" + S.root) || (old?.root === S.root ? old.config : null);
+  if (mine) return mine;
+  const last = S.runs.find(r => r.peer); // nothing set up here yet: start from how its last round was set up
+  if (last && engine.hello.protocol >= 4) try { return { ...(await call("setup", { folder: last.folder })).config, title: S.name, brief: "", files: [] }; } catch { /* use the usual setup */ }
+  return { ...freshConfig(), ...parsed("council") };
+}
 const freshConfig = () => ({ ...structuredClone(engine.hello.defaults), title: S.name || "New project" });
 const memberLabel = m => (m.model ? modelName(m.provider, m.model) : `${NAMES[m.provider]}, default model`);
 function shareDrafts(everyone) { // the second option: the first member of two companies drafts, the rest advise
@@ -675,15 +728,54 @@ function chips(box, items, value, pick) { put(box, ...items.map(x => h("button",
 function renderFiles() {
   put($("files"), ...S.config.files.map(f => h("li", {}, h("span", { text: f }), h("button", { class: "bare", "aria-label": "Remove " + f, text: "Remove", onclick: () => { S.config.files = S.config.files.filter(x => x !== f); renderFiles(); changed(); } }))));
 }
+const MORE = "Other…", GOON = "Continue project";
+const ownKinds = () => engine.hello.kinds || {};
+function allKinds() { return { ...(S.config.continuing && engine.hello.continuing ? { [GOON]: engine.hello.continuing } : {}), ...engine.hello.templates, ...ownKinds() }; }
+function kindNow() {
+  const t = allKinds(), x = S.config.template;
+  if (t[x]) return x;
+  return t[GOON]?.stages === S.config.stages ? GOON : MORE;
+}
+function useKind(name, k) { S.config.template = name === GOON ? "Custom" : name; $("f-stages").value = k.stages; $("f-criteria").value = k.criteria; changed(); renderChips(); }
 function renderChips() {
-  const t = engine.hello.templates;
-  chips($("f-templates"), Object.keys(t), () => S.config.template, x => {
-    const old = $("f-stages").value.trim(), known = Object.values(t).some(y => y.stages === old);
-    const use = () => { S.config.template = x; $("f-stages").value = t[x].stages; $("f-criteria").value = t[x].criteria; renderChips(); changed(); };
-    if (!old || known) use();
-    else dialog(`Use the ${x} template?`, h("p", { text: "It replaces the stages and criteria you wrote." }), h("button", { type: "submit", class: "go", text: "Replace them" }), () => { $("dlg").close(); use(); });
+  const t = allKinds(), now = kindNow(), stages = $("f-stages").value.trim();
+  chips($("f-templates"), [...Object.keys(t), MORE], () => now, x => {
+    if (x === MORE) return kindDialog();
+    const known = Object.values(t).some(y => y.stages === $("f-stages").value.trim());
+    if (!$("f-stages").value.trim() || known) return useKind(x, t[x]);
+    dialog(`Use the ${x} stages?`, h("p", { text: "They replace the stages and criteria you wrote." }), h("button", { type: "submit", class: "go", text: "Replace them" }), () => { $("dlg").close(); useKind(x, t[x]); });
   });
+  const mine = !!ownKinds()[now], can = engine.hello.protocol >= 4 && ((now === MORE && stages) || mine);
+  $("f-kind").hidden = !can;
+  if (can) put($("f-kind"), now === MORE ? h("button", { type: "button", text: "Keep these stages as a kind of work", onclick: keepKind }) : h("button", { type: "button", text: `Remove “${now}” from the list`, onclick: guard(async () => { engine.hello.kinds = (await call("kinds", { remove: now })).kinds; S.kind = now; S.config.template = "Custom"; changed(); renderChips(); toast(`Removed. Its stages are still in the form.`); }) }));
   chips($("f-level"), engine.hello.levels, () => S.config.quality, x => { S.config.quality = x; renderChips(); changed(); });
+}
+function keepKind() {
+  const name = h("input", { id: "k-keep", maxlength: 40, value: S.kind || "", placeholder: "for example Test plan" });
+  dialog("Keep these stages", [h("p", { class: "soft", text: "They join the kinds of work, with the quality criteria, for every project on this computer. A name you already used is replaced." }), h("label", {}, h("b", { text: "Name" }), name)], h("button", { type: "submit", class: "go", text: "Keep" }), guard(async () => {
+    const c = readConfig(), d = await call("kinds", { save: { name: name.value, stages: c.stages, criteria: c.criteria } });
+    engine.hello.kinds = d.kinds; S.kind = d.name; S.config.template = d.name; $("dlg").close(); changed(); renderChips(); toast(`“${d.name}” is in the list now.`);
+  }));
+}
+function kindDialog() { // work that no template fits: write the stages, or let one member propose them
+  const c = readConfig(), who = c.members.find(m => m.role === "draft" && m.provider !== "gemini") || c.members[0], can = engine.hello.protocol >= 4;
+  const name = h("input", { id: "k-name", maxlength: 40, autocomplete: "off", placeholder: "for example a test plan, a lesson, a user manual", value: S.kind || "" });
+  const about = h("textarea", { id: "k-about", rows: 5, placeholder: "What should come out of it, who is it for, and what makes it good?" }); about.value = c.brief.trim();
+  const named = () => { const x = name.value.trim(); if (!x) { name.focus(); throw new Error("Name the kind of work first."); } return x; };
+  const fill = (x, k, say) => { S.kind = x; $("dlg").close(); show("compose"); useKind("Custom", k); toast(say); $("f-stages").focus(); };
+  const own = guard(async () => { const x = named(); fill(x, { stages: `${x[0].toUpperCase()}${x.slice(1)}: Deliver the complete ${x[0].toLowerCase()}${x.slice(1)}.`, criteria: engine.hello.templates.General.criteria }, "Started with one stage. Change it, or add a line for each stage."); });
+  const ask = guard(async () => {
+    const x = named(), words = about.value.trim(); let open = true;
+    dialog("Working out the stages", h("p", { text: `${memberLabel(who)} is proposing stages and criteria for “${x}”. This can take a few minutes. A running review carries on.` }), null);
+    $("dlg").onclose = () => { open = false; $("dlg").onclose = null; call("propose_stop").catch(() => {}); };
+    try { const k = await call("propose", { name: x, about: words, member: who }); if (!open) return; $("dlg").onclose = null; fill(x, k, `Proposed by ${k.by}. Read the stages and criteria, and change what you like.`); }
+    catch (e) { if (!open) return; $("dlg").onclose = null; kindDialog(); $("k-name").value = x; $("k-about").value = words; throw e; }
+  });
+  dialog("Another kind of work", [
+    h("p", { class: "soft", text: "Use this when none of the listed kinds fits. You get stages and quality criteria that you can edit and keep for later." }),
+    h("label", {}, h("b", { text: "What kind of work is it?" }), name),
+    can ? h("label", {}, h("b", { text: "About it (optional)" }), about, h("span", { class: "soft small", text: `Suggesting uses one request. Only the words in this window go to ${memberLabel(who)}, no files.` })) : null,
+  ], [h("button", { type: "button", class: can ? null : "go", text: "Write the stages myself", onclick: own }), can ? h("button", { type: "submit", class: "go", text: "Suggest the stages" }) : null], can ? ask : own);
 }
 async function loadConfig(c) {
   S.config = { ...engine.hello.defaults, ...c, claude: "", codex: "" };
@@ -691,23 +783,35 @@ async function loadConfig(c) {
   put($("f-checkpoints"), ...engine.hello.checkpoints.map(x => h("option", { value: x, text: x === "Off" ? "Never, use the recommended options" : x })));
   for (const k of [...TEXTS, ...NUM, "checkpoints"]) $("f-" + k).value = S.config[k];
   renderLead([]);
-  for (const k of TICK) $("f-" + k).checked = S.config[k];
+  const asks = engine.hello.defaults.briefing !== undefined; // engines before briefings do not know this setting
+  if (!asks) delete S.config.briefing;
+  $("f-briefrow").hidden = !asks;
+  for (const k of TICK) $("f-" + k).checked = !!S.config[k];
+  $("f-latest").hidden = !S.config.continuing;
   $("f-lead").textContent = S.config.continuing
     ? "This continues the project. Every member gets a map of the folder and the files below, and builds on the latest work."
     : "Every member gets the same task and files. They work apart, judge blind, and ask you when they split.";
-  renderCouncil(); renderChips(); renderFiles(); renderProfiles(); changed();
+  renderCouncil(); renderChips(); renderFiles(); renderProfiles(); renderNow(); changed();
+}
+function renderNow() { // what this page is for while something runs
+  const live = S.runs.find(r => r.live), past = S.runs.filter(r => r.status);
+  $("f-head").textContent = S.runs.length ? "Set up the next round" : "Put a question to the council";
+  $("f-now").hidden = !live;
+  if (live) put($("f-now"), h("span", { class: "grow", text: `“${live.title}” is running with its own copy of its setup. Changes here are for the next round.` }), h("button", { text: "See what it runs with", onclick: guard(async () => { await openRun(live.folder); seeSetup(); }) }));
+  const f = $("f-from"); f.hidden = !past.length || engine.hello.protocol < 4;
+  put(f, h("option", { value: "", text: "Copy an earlier round's setup" }), ...past.map(r => h("option", { value: r.folder, text: `${r.title}, ${when(r.created)}` })));
 }
 function readConfig() {
   const c = { ...S.config };
   for (const k of [...TEXTS, "checkpoints"]) c[k] = $("f-" + k).value;
   for (const k of NUM) c[k] = Math.round(Number($("f-" + k).value)) || 0;
-  for (const k of TICK) c[k] = $("f-" + k).checked;
+  for (const k of TICK) if (c[k] !== undefined) c[k] = $("f-" + k).checked;
   return (S.config = c);
 }
 function changed() {
   if (!S.config) return;
   const c = readConfig();
-  if (!engine.sample) store.set("draft", JSON.stringify({ root: S.root, config: c }));
+  if (!engine.sample && S.root) store.set("next:" + S.root, JSON.stringify(c));
   clearTimeout(estimateTimer);
   estimateTimer = setTimeout(async () => {
     const e = $("f-estimate");
@@ -724,13 +828,17 @@ async function addFiles(paths) {
 async function previewStart() {
   if (!S.root) return chooseProject();
   const config = readConfig(), root = S.root, d = await call("preview", { root, config });
-  previewDialog(d, "Check what will be sent", () => call("start", { root, config, token: d.token }), d.busy ? "Add to the queue" : "Start the review");
+  previewDialog(d, "Check what will be sent", async () => {
+    const got = await call("start", { root, config, token: d.token });
+    if (!engine.sample) { store.set("sent:" + root, config.brief); store.set("council", JSON.stringify(some(config, KEEP))); }
+    return got;
+  }, d.busy ? "Add to the queue" : "Start the review");
 }
 
 // ---------- a review ----------
 const seat = (r, id) => r.council.find(m => m.id === id) || { name: "A member", short: "Member", provider: "claude" };
-const VERB = { draft: "is writing a draft", review: "is judging the versions blind", merge: "is merging the strongest version", check: "is checking the merged final", respond: "is answering objections", final: "is finishing the stage", revise: "is revising with your comments", audit: "is auditing the final", fix: "is correcting the final" };
-const stageOf = key => (parseInt(key.slice(1)) || 1) - 1;
+const VERB = { draft: "is writing a draft", review: "is judging the versions blind", merge: "is merging the strongest version", check: "is checking the merged final", respond: "is answering objections", final: "is finishing the stage", revise: "is revising with your comments", audit: "is auditing the final", fix: "is correcting the final", access: "is opening one of your files", read: "is reading the project", brief: "is writing the brief and the questions", guide: "is applying your guidance" };
+const stageOf = key => Number.parseInt(key.slice(1), 10) - 1; // the briefing is stage -1
 function currentStage(r) {
   if (!r.peer) return 0;
   const key = (S.ask && asks(r.folder) && S.ask.key) || r.current?.key || r.replies.at(-1)?.key;
@@ -743,7 +851,21 @@ async function openRun(folder, keep) {
   if (!S.pinned) S.stage = currentStage(r);
   show("run"); renderRun();
 }
+function briefStations(r) {
+  const have = r.replies.filter(x => x.key.startsWith("s0.")), now = r.live ? r.current?.key || "" : "", out = [];
+  const peb = (key, name) => ({ key, name, reply: have.find(x => x.key === key), now: now === key });
+  const tries = id => [...have.map(x => x.key), now].filter(x => x.startsWith("s0.access") && x.endsWith("." + id)).at(-1) || "s0.access." + id;
+  const readers = r.council.filter(m => r.folder_access && m.provider !== "gemini"), read = have.some(x => x.key.startsWith("s0.read"));
+  if (readers.length && (!read || have.some(x => x.key.startsWith("s0.access")))) out.push(["Access", readers.map(m => peb(tries(m.id), m.id))]);
+  out.push(["Reading", r.council.map(m => peb("s0.read." + m.id, m.id))]);
+  const briefs = [...new Set(["s0.brief", ...have.map(x => x.key), now])].filter(x => x.startsWith("s0.brief"));
+  out.push(["Brief", briefs.map(x => peb(x, r.lead[0]))]);
+  const mine = [...Object.keys(r.owner), asks(r.folder) ? S.ask.key : ""].filter(x => /^s0\.(owner|files)/.test(x));
+  out.push(["Agreed", mine.map(x => ({ key: x, name: "you", reply: r.owner[x], now: !r.owner[x] })), r.files.includes("Brief.md")]);
+  return out;
+}
 function stations(r, k) {
+  if (k < 0) return briefStations(r);
   const st = r.stages[k], q = r.level === "Quality", p = `s${k + 1}.`, have = Object.fromEntries(r.replies.map(x => [x.key, x])), lead = r.lead[k];
   const all = r.council.map(m => m.id), draft = r.council.filter(m => m.role === "draft").map(m => m.id);
   const peb = (key, name, o = {}) => { const x = have[p + key], now = r.live && r.current?.key === p + key; return { key: p + key, name: x?.name || (now && r.current.name) || name, reply: x, now, ...o }; };
@@ -772,6 +894,7 @@ function stations(r, k) {
   if (q) out.push(["Audit", [...all.map(a => peb("audit." + a, a)), ...(seen("fix") ? [peb("fix")] : [])]]);
   const end = [];
   for (let m = 0; m < 5; m++) { end.push(...votes(["owner" + m])); if (seen("revise" + (m + 1))) end.push(peb("revise" + (m + 1))); }
+  for (const x of [...r.replies.map(y => y.key), r.live ? r.current?.key || "" : ""].filter(y => y.startsWith(p + "guide"))) end.push(peb(x.slice(p.length)));
   const reached = r.files.includes(`Stage_${k + 1}_Result.md`) || (r.status === "complete" && k < (r.ended_after || r.stages.length));
   out.push(["Result", end, reached]);
   return out;
@@ -813,7 +936,7 @@ function drawHill() {
 function stateOf(r) {
   const again = text => h("button", { class: "go", text, onclick: guard(() => resume(r.folder)) });
   const stop = h("button", { text: "Stop", onclick: guard(async () => { await call("stop"); $("s-title").textContent = "Stopping"; $("s-sub").textContent = "Finished replies are kept."; }) });
-  if (asks(r.folder)) return ["Your vote is needed", "The council waits below.", [stop]];
+  if (asks(r.folder)) return S.ask.key.startsWith("s0.") ? ["Your answer is needed", "Nobody drafts anything until you answer below.", [stop]] : ["Your vote is needed", "The council waits below.", [stop]];
   if (r.live && r.current) return [`${seat(r, r.current.name).name} ${VERB[r.current.key.split(".")[1].replace(/\d+$/, "")] || "is working"}`, "elapsed", [stop]];
   if (r.live) return ["Preparing the next request", "Keep this window open while it runs.", [stop]];
   if (S.waiting.includes(r.folder) || r.queued) return ["In the queue", S.busy ? "It starts when the review before it ends." : "The queue is paused.", [S.busy ? null : h("button", { class: "go", text: "Run the queue", onclick: guard(() => call("queue", { run: true })) }), h("button", { text: "Remove", onclick: guard(async () => { await call("queue", { remove: r.folder }); }) })]];
@@ -842,8 +965,9 @@ function renderRun() {
   const r = S.run;
   $("r-title").textContent = r.title;
   $("r-meta").textContent = [r.peer ? r.level + " level" : "Turn mode", `${r.done} of about ${r.planned} requests`, r.budget ? `budget ${r.budget}` : ""].filter(Boolean).join(", ");
-  $("stages").hidden = !r.peer || r.stages.length < 2;
-  put($("stages"), ...r.stages.map((x, k) => h("button", { "aria-pressed": String(k === S.stage), text: `${k + 1}. ${x.title}`, onclick: () => { S.stage = k; S.pinned = true; renderRun(); } })));
+  $("stages").hidden = !r.peer || r.stages.length + !!r.briefing < 2;
+  if (!r.briefing && S.stage < 0) S.stage = 0;
+  put($("stages"), r.briefing ? h("button", { "aria-pressed": String(S.stage < 0), text: "Briefing", onclick: () => { S.stage = -1; S.pinned = true; renderRun(); } }) : null, ...r.stages.map((x, k) => h("button", { "aria-pressed": String(k === S.stage), text: `${k + 1}. ${x.title}`, onclick: () => { S.stage = k; S.pinned = true; renderRun(); } })));
   const votes = r.votes.filter(v => v.stage === S.stage && v.order.length), hue = hues(r.council);
   const version = v => seat(r, v.replace(/2$/, "")).short + (r.level === "Quality" ? (v.endsWith("2") ? " 2" : " 1") : "");
   put($("legend"), r.council.map(m => h("span", {}, h("i", { style: `background:${hue[m.id]}` }), m.name + (m.role === "draft" ? "" : ", advises"))), h("span", {}, h("i", { style: "background:var(--gold)" }), "Your vote"), votes.map(v => h("span", { class: "vote", text: `${seat(r, v.by).short} ranked ${v.order.map(version).join(", ")}` })));
@@ -852,30 +976,85 @@ function renderRun() {
   $("s-title").textContent = title; started = sub === "elapsed" ? Date.parse(r.current.started) : 0;
   $("s-sub").textContent = sub === "elapsed" ? "" : sub; tick();
   $("meter").firstChild.style.width = `${Math.min(100, (100 * r.done) / Math.max(1, r.planned))}%`;
-  put($("s-actions"), ...actions.filter(Boolean), ...(engine.sample ? [] : [h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder(r.folder + engine.sep + (r.files[0] || "status.json"))) })]));
-  renderBallot(); renderSheet();
+  put($("s-actions"), ...actions.filter(Boolean), h("button", { text: "Setup", onclick: seeSetup }), ...(engine.sample ? [] : [h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder(r.folder + engine.sep + (r.files[0] || "status.json"))) })]));
+  renderBallot(); renderGuide(); renderSheet();
+}
+function renderGuide() { // comments to a review that is not finished; the box itself is never redrawn, so typing is safe
+  const r = S.run; $("guide").hidden = !(r.peer && r.status !== "complete" && engine.hello.protocol >= 5) || asks(r.folder); // an open question has its own comment box
+  $("g-now").hidden = !(r.live && r.current);
+  put($("g-list"), (r.notes || []).slice().reverse().map(n => h("li", {}, h("b", { text: n.text }), ` ${when(n.at)}, ${n.used ? `used from request ${n.used} on` : r.live ? "goes with the next request" : "goes with the next request when you resume"}`)));
+}
+async function sendGuide(restart) {
+  const box = $("g-text"), text = box.value.trim(), r = S.run;
+  if (!text) { box.focus(); return toast("Write your comment first."); }
+  const d = await call("note", { folder: r.folder, text, restart });
+  box.value = ""; toast(d.restarted ? "Sent. The current step starts again with your comment." : "Sent. The next request carries it."); await openRun(r.folder, true);
 }
 function renderBallot() {
   const b = $("ballot"), a = S.ask && sameRun(S.ask.folder) ? S.ask : null;
   if (!a) { b.hidden = true; b.dataset.key = ""; put(b); return; }
   if (b.dataset.key === a.folder + a.key) return; // keep what the person is writing
   b.dataset.key = a.folder + a.key; b.hidden = false;
-  const note = h("textarea", { id: "b-note", rows: 3 });
-  const answer = guard(async choice => {
-    if (choice === "revise" && !note.value.trim()) { note.focus(); return toast("Write what should change first."); }
-    await call("answer", { key: a.key, choice, comment: note.value });
+  const note = h("textarea", { id: "b-note", rows: 3 }), qs = a.questions || [], files = a.files || [], first = a.key.startsWith("s0.");
+  const own = qs.map((q, i) => h("input", { type: "text", id: `b-own-${i}`, "aria-label": `Your own answer to question ${i + 1}`, placeholder: q.options.length ? "or write your own answer" : "your answer" }));
+  const asked = h("ol", { class: "qs" }, qs.map((q, i) => h("li", {}, h("p", { text: q.text }),
+    h("div", { role: "radiogroup", "aria-label": q.text }, q.options.map((o, j) => h("label", { class: "opt" }, h("input", { type: "radio", name: `b-q${i}`, value: j, checked: j === q.recommended }), h("span", {}, o, j === q.recommended ? h("em", { text: "  recommended" }) : null)))), own[i])));
+  const replies = () => qs.map((q, i) => { // what was chosen, and whether it differs from their recommendation
+    const j = asked.querySelector(`input[name=b-q${i}]:checked`)?.value, mine = own[i].value.trim(), pick = j === undefined ? null : Number(j);
+    return { q, text: [pick !== null && (pick !== q.recommended || !mine) ? q.options[pick] : "", mine].filter(Boolean).join(". "), other: !!mine || (pick !== null && pick !== q.recommended) };
   });
-  put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), doc(a.summary.replace(/^# .*\n/, ""), true),
-    h("label", {}, h("b", { text: "Your comments or answers to their questions (needed only for a revision)" }), note),
+  const share = h("div", { class: "share" }, h("b", { text: "They ask to give every member these files in full" }), h("p", { class: "small", text: "Only ticked files are shared." }),
+    files.map(f => h("label", { class: "opt" }, h("input", { type: "checkbox", value: f.file, checked: f.fits, disabled: !f.fits }), h("span", {}, f.file, h("em", { text: f.fits ? `  ${KB(f.chars)}` : `  ${KB(f.chars)}, too long to add; members with folder access can open it` })))));
+  const answer = guard(async (choice, sure) => {
+    const got = replies(), lines = got.map((x, i) => (x.text ? `${i + 1}. ${x.q.text}\n   Answer: ${x.text}` : "")).filter(Boolean);
+    const comment = [lines.length ? "Answers to their questions:\n" + lines.join("\n") : "", note.value.trim()].filter(Boolean).join("\n\n");
+    if (choice === "revise" && !note.value.trim() && !got.some(x => x.other)) { note.focus(); return toast("Write what should change first."); }
+    if (choice === "continue" && !first && !sure && got.some(x => x.other) && a.options.some(o => o[0] === "revise"))
+      return dialog("Your answers change the result", h("p", { text: "You chose something other than their recommendation. Accepting keeps this text as it is and passes your answers on to later stages." }), [h("button", { type: "button", text: "Accept as it is", onclick: () => { $("dlg").close(); answer("continue", true); } }), h("button", { type: "submit", class: "go", text: "Revise with my answers" })], () => { $("dlg").close(); answer("revise"); });
+    await call("answer", { key: a.key, choice, comment: choice ? comment : "", ...(files.length ? { files: [...share.querySelectorAll("input:checked")].map(x => x.value) } : {}) });
+  });
+  const text = a.summary.replace(/^# .*\n/, "").replace(qs.length ? /^## Questions for you[^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/m : /^$(?!)/, "");
+  put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), qs.length ? asked : null, files.length ? share : null, doc(text, true),
+    h("label", {}, h("b", { text: qs.length ? "Anything else they should know or change (optional)" : "Your comments (needed only for a revision)" }), note),
     h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
     a.until ? h("p", { class: "small", style: "margin-top:12px", text: `Without an answer by ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, the recommended option is used.` }) : null);
 }
-const DOCS = { "Final.md": "Result", "Handover.md": "Handover", "Recommendation.md": "Result", "All_Stages.md": "All stages", "Decisions.md": "How it was decided", "Open_Questions.md": "Open questions" };
+function seeSetup() { S.tab = "setup"; S.reply = ""; renderSheet(); $("tabs").scrollIntoView({ block: "start" }); }
+async function copySetup(folder) { // a copy for the next round; the review keeps its own
+  const d = await call("setup", { folder }); if (d.root !== S.root && !engine.sample) await openProject(d.root);
+  await loadConfig(d.config); show("compose");
+  toast(d.config.continuing ? "Copied. Use “Find the latest work again” to pick up the newest files." : "Copied. Change what you like for the next round.");
+}
+async function setupSheet(r, box, mine) {
+  const key = r.folder + "#setup" + r.budget; if (box.dataset.name === key && box.childElementCount) return;
+  if (engine.hello.protocol < 4) { box.dataset.name = ""; return put(box, h("p", { class: "soft", text: "Update the engine to see a review's setup here: put the new engine files in its folder, then close and reopen the app." })); }
+  const d = await call("setup", { folder: r.folder }); if (mine !== sheetTurn) return;
+  const c = d.settings, hue = hues(r.council), rows = [];
+  const row = (name, ...body) => rows.push(h("dt", { text: name }), h("dd", {}, body));
+  const each = (tag, items, cls) => h(tag, { class: cls }, items.map(x => h("li", {}, x)));
+  row("Task", h("div", { class: "long", tabindex: 0, text: c.brief }));
+  row("Council", each("ul", d.members.map(m => [h("i", { style: `background:${hue[m.id] || "#8fa1ba"}` }), `${m.name} ${m.role === "draft" ? "drafts" : "only advises"}`, h("span", { class: "soft", text: `, ${[m.model || "client default model", m.effort && m.effort + " effort"].filter(Boolean).join(", ")}` }), m.focus ? h("div", { class: "soft small", text: "Extra focus: " + m.focus }) : null]), "seats"));
+  if (d.peer) {
+    row("Kind of work", `${c.continuing ? "Continue project" : c.template === "Custom" ? "Your own stages" : c.template}, ${d.level} level`);
+    row("Stages", each("ol", d.stages.map(x => [h("b", { text: x.title + (x.quick ? " (quick)" : "") }), h("div", { class: "soft", text: x.task })])));
+  } else row("Mode", d.mode);
+  row("Quality criteria", c.criteria.trim() || "None given");
+  row("Shared files", c.files.length ? each("ul", c.files.map(f => f)) : "None, only the task");
+  if (d.peer) {
+    row("Briefing", c.briefing ? "Yes: open the files, read, agree on a brief and ask you before drafting" : "No");
+    row("Asks you", c.checkpoints === "Off" ? "Never, it uses the recommended options" : c.checkpoints + (c.wait ? `, and continues alone after ${c.wait} minutes` : ", and waits for you"));
+    row("Request budget", String(c.budget));
+  }
+  row("Access", [c.folder ? "Claude and Codex members may read the whole project folder" : "Only the shared files", c.web ? "web searches and public pages allowed" : "no web access"].join(", "));
+  box.dataset.name = key;
+  put(box, h("div", { class: "row bar" }, h("button", { class: "go", text: "Copy to the next round", onclick: guard(() => copySetup(r.folder)) }), h("span", { class: "soft small grow", text: r.status === "complete" ? "What this review ran with." : "What this review runs with. It stays as it is until the end; change a copy for the next round." })), h("dl", { id: "setup" }, rows));
+}
+const DOCS = { "Final.md": "Result", "Handover.md": "Handover", "Brief.md": "Brief", "Recommendation.md": "Result", "All_Stages.md": "All stages", "Decisions.md": "How it was decided", "Open_Questions.md": "Open questions" };
 let sheetTurn = 0;
 async function renderSheet() {
   const r = S.run, mine = ++sheetTurn;
   const files = r.files.filter(f => DOCS[f] || !r.files.includes("All_Stages.md")).filter(f => DOCS[f] || !(r.files.includes("Final.md") && r.stages.length === 1));
-  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ["replies", `Replies (${r.replies.length})`], ["log", "Activity"]];
+  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ["replies", `Replies (${r.replies.length})`], ["setup", "Setup"], ["log", "Activity"]];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = files.length && !r.live ? files[0] : r.live && !engine.sample ? "log" : "replies";
   put($("tabs"), ...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
   const box = $("sheet"), reader = async (name, back) => {
@@ -886,6 +1065,7 @@ async function renderSheet() {
   };
   try {
     if (S.tab === "replies" && S.reply) return await reader(S.reply, true);
+    if (S.tab === "setup") return await setupSheet(r, box, mine);
     if (S.tab !== "replies" && S.tab !== "log") return await reader(S.tab);
   } catch (e) { box.dataset.name = ""; return put(box, h("p", { class: "bad", text: e.message })); }
   box.dataset.name = "";
@@ -926,13 +1106,13 @@ async function connect(state = {}) {
   try { await engine.start(folder, python); }
   catch (e) { return engineSettings(e.message); }
   store.set("engine", folder);
-  let draft = null; try { draft = JSON.parse(store.get("draft") || "null"); } catch { /* start fresh */ }
   const root = state.root || store.get("root") || engine.hello.recent[0] || "";
   if (root) try { await openProject(root); } catch (e) { toast(e.message); }
-  await loadConfig(draft && draft.root === S.root ? draft.config : freshConfig());
+  await loadConfig(await projectConfig());
+  const writing = S.config.brief.trim() && S.config.brief !== store.get("sent:" + S.root) && !(!store.get("sent:" + S.root) && S.runs.some(r => r.title === S.config.title)); // a task that was never started
   const first = S.runs.find(r => r.folder === state.folder) || S.runs.find(r => r.status === "waiting");
   if (first && (state.view === "run" || !state.view)) await openRun(first.folder);
-  else if (S.root && engine.hello.protocol >= 3 && !(draft?.root === S.root && draft.config?.brief?.trim())) await continueView(true);
+  else if (S.root && engine.hello.protocol >= 3 && !writing) await continueView(true);
   else show("compose");
 }
 function engineSettings(problem) {
@@ -990,12 +1170,18 @@ async function boot(state = {}) {
   $("continue").onclick = guard(() => continueView());
   $("p-setup").onclick = guard(async () => { await continueConfig(); show("compose"); });
   $("p-go").onclick = guard(async () => { await continueConfig(); await previewStart(); });
-  $("new").onclick = guard(async () => { if (!S.config) return; 
-    const clear = async () => { await loadConfig(freshConfig()); show("compose"); };
-    if (S.view !== "compose") return show("compose");
-    if (!readConfig().brief.trim()) return clear();
-    dialog("Start with an empty form?", h("p", { text: "The task on this page has not been saved as a setup." }), h("button", { type: "submit", class: "go", text: "Clear the form" }), guard(async () => { $("dlg").close(); await clear(); }));
+  $("new").onclick = guard(async () => { if (!S.config) return; await refreshRuns(); renderNow(); show("compose"); });
+  $("f-empty").onclick = guard(async () => {
+    const clear = async () => { S.kind = ""; await loadConfig({ ...freshConfig(), ...some(readConfig(), KEEP) }); show("compose"); };
+    const now = readConfig().brief.trim();
+    if (!now || now === store.get("sent:" + S.root).trim()) return clear();
+    dialog("Start with an empty form?", h("p", { text: "The task on this page has not been started or saved as a setup. Your council and limits stay." }), h("button", { type: "submit", class: "go", text: "Clear the form" }), guard(async () => { $("dlg").close(); await clear(); }));
   });
+  $("f-from").onchange = guard(async e => { const f = e.target.value; if (!f) return; const go = () => copySetup(f), now = readConfig().brief.trim(); e.target.value = "";
+    if (!now || now === store.get("sent:" + S.root).trim()) return go();
+    dialog("Replace this setup?", h("p", { text: "The task on this page has not been started or saved as a setup." }), h("button", { type: "submit", class: "go", text: "Replace it" }), guard(async () => { $("dlg").close(); await go(); })); });
+  $("g-send").onclick = guard(() => sendGuide(false)); $("g-now").onclick = guard(() => sendGuide(true));
+  $("f-latest").onclick = guard(() => continueView());
   $("t-models").onclick = guard(modelsDialog); $("t-accounts").onclick = guard(accounts);
   $("t-engine").onclick = () => (engine?.sample ? toast("The installed app shows where its engine runs here.") : S.busy ? toast("Stop the running review first.") : engineSettings(""));
   $("f-go").onclick = guard(previewStart);
@@ -1003,7 +1189,7 @@ async function boot(state = {}) {
   $("f-path").onkeydown = guard(async e => { if (e.key !== "Enter") return; e.preventDefault(); const v = e.target.value.trim().replace(/^"|"$/g, ""); if (v) { await addFiles([v]); e.target.value = ""; } });
   $("f-save").onclick = guard(async () => { if (!S.root) throw new Error("Choose a project folder first."); const n = await call("save_profile", { root: S.root, config: readConfig() }); if (!S.profiles.includes(n)) S.profiles.push(n); renderProfiles(); toast(`Saved as ${n} in Team_Reviews.`); });
   $("f-profiles").onchange = guard(async e => { if (!e.target.value) return; const d = await call("profile", { root: S.root, name: e.target.value }); await loadConfig(d.config); if (d.converted) toast("This setup used an older turn mode. It now runs as a Peer review."); });
-  $("form").addEventListener("input", e => { if (e.target.id === "f-path") return; if (e.target.id === "f-stages" || e.target.id === "f-criteria") { S.config.template = "Custom"; renderChips(); } changed(); });
+  $("form").addEventListener("input", e => { if (e.target.id === "f-path") return; if (e.target.id === "f-stages" || e.target.id === "f-criteria") { if (ownKinds()[S.config.template]) S.kind = S.config.template; S.config.template = "Custom"; changed(); return renderChips(); } changed(); });
   $("form").addEventListener("change", e => { if (e.target.id !== "f-path") changed(); });
   const hillSize = new ResizeObserver(drawHill); hillSize.observe($("hill"));
   const hot = window.claude?.hot;

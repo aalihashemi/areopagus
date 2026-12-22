@@ -11,7 +11,7 @@ from team import require
 
 MAX_ENTRIES = 20_000
 MAX_DEPTH = 10
-SUGGEST_CHARS = 200_000  # what the suggestion fills; the engine's own limit is higher
+SUGGEST_CHARS = 260_000  # what the suggestion fills; the engine's own limit is higher
 RECENT_DAYS = 21  # latest work: changed this close to the project's last change
 HANDOVER_DAYS = 60
 
@@ -35,6 +35,7 @@ OPENING = re.compile(
     r"(?im)^\W*(?:.{0,60}\b)?(?:hand[ -]?(?:over|off)|next steps?|current (?:state|status)|where (?:we|things|it) (?:are|stands?|left)|remaining work|open items|status as of)\b"
 )
 DOCS = set(".md .txt .rst .docx .tex".split())
+CODE = set(".py .js .ts .mjs .sh .cmd .bat .ps1 .c .cpp .h .java .rs .go .m .ino".split())
 DATA = set(".csv .tsv .json .yaml .yml .xml".split())
 GENERIC = set("readme index main notes license init package config settings requirements".split())
 SPACE = re.compile(r"[\s_.\-]+")
@@ -158,6 +159,11 @@ def council(root):
     return sorted(done, key=key), sorted(open_, key=key)
 
 
+def same_document(a, b):
+    p, q = Path(a["file"]), Path(b["file"])
+    return p.with_suffix("") == q.with_suffix("") and abs(a["time"] - b["time"]) < 3600
+
+
 def scan(root):
     root = T.project(root).parent
     files, cut = walk(root)
@@ -175,18 +181,35 @@ def scan(root):
         kind = "doc" if Path(f["file"]).suffix.lower() in DOCS else Path(f["file"]).suffix.lower()
         groups.setdefault((family(f["file"]), kind), []).append(f)
     for fam in groups.values():
-        fam.sort(key=lambda f: (f["old"], -f["time"], Path(f["file"]).suffix.lower() == ".docx", f["file"]))
+        fam.sort(key=lambda f: (f["old"], -f["time"], f["file"]))
         newest = fam[0]
+        if (
+            Path(newest["file"]).suffix.lower() == ".docx"
+        ):  # its plain text twin, saved together, reads better
+            twins = [f for f in fam if same_document(f, newest) and not f["old"]]
+            newest = next((f for f in twins if Path(f["file"]).suffix.lower() != ".docx"), newest)
+            fam.sort(key=lambda f: f is not newest)
         for f in fam[1:]:
             f["old"] = True
             f["newer"] = newest["file"]
             # the same document saved in two formats at the same time: the plain text one is enough
-            if abs(f["time"] - newest["time"]) < 600 and Path(f["file"]).stem == Path(newest["file"]).stem:
+            if same_document(f, newest):
                 f["note"] = "The same document as " + Path(newest["file"]).name
     current = sorted((f for f in text if not f["old"]), key=lambda f: -f["time"])
 
+    # in a project of documents, a folder with scripts in it holds a tool, and its texts describe that tool
+    tools = {
+        str(Path(f["file"]).parent)
+        for f in files
+        if Path(f["file"]).suffix.lower() in CODE and len(Path(f["file"]).parts) > 1
+    }
+    for f in current:
+        f["tool"] = code_share <= 0.5 and any(str(x) in tools for x in Path(f["file"]).parents)
+
     def rank(f):
         """3 handover, 2 record of decisions or status, 0 other work."""
+        if Path(f["file"]).suffix.lower() not in DOCS or f["tool"]:
+            return 0
         stem = Path(f["file"]).stem.lower()
         if HANDOVER.search(stem):
             return 3
@@ -199,17 +222,29 @@ def scan(root):
     for f in [
         f
         for f in current
-        if Path(f["file"]).suffix.lower() in DOCS and f["rank"] < 3 and days(f) <= HANDOVER_DAYS
+        if Path(f["file"]).suffix.lower() in DOCS
+        and not f["tool"]
+        and f["rank"] < 3
+        and days(f) <= HANDOVER_DAYS
     ][:40]:
         if f["size"] > 400_000:
             continue
         body = text_of(root, f)
         if body and OPENING.search("\n".join(body[:700].splitlines()[:6])):
             f["rank"] = 3
+    # files that a recent handover names are the ones the next session needs
+    named = ""
+    for f in sorted((f for f in current if f["rank"] == 3), key=lambda f: -f["time"])[:4]:
+        named += (text_of(root, f) or "").lower() + "\n"
+    for f in current:
+        p = Path(f["file"])
+        f["named"] = p.name.lower() in named or (len(p.stem) > 8 and p.stem.lower() in named)
 
     handovers = sorted((f for f in current if f["rank"] >= 2), key=lambda f: (-f["rank"], -f["time"]))
     work = [f for f in current if f["rank"] < 2]
-    weight = lambda f: 0 if Path(f["file"]).suffix.lower() in DOCS else 1 if code_share > 0.5 else 2
+    weight = lambda f: (
+        2 if f["tool"] else 0 if Path(f["file"]).suffix.lower() in DOCS else 1 if code_share > 0.5 else 2
+    )
     work.sort(key=lambda f: (weight(f), -f["time"]))
 
     total = 0
@@ -256,12 +291,15 @@ def scan(root):
             ticked += suggest(f, 90_000, "Handover or status note")
         else:
             f["why"] = "Handover or status note" if f["rank"] == 3 else "Decisions, plan, review or notes"
-    for f in [f for f in handovers if f["rank"] == 2 and days(f) <= RECENT_DAYS][:6]:
-        suggest(f, 60_000, "Decisions, plan, review or notes")
+    # then records and work together: what a handover names first, then the newest
+    fresh = [f for f in handovers if f["rank"] == 2] + [f for f in work if weight(f) < 2]
+    fresh = [f for f in fresh if days(f) <= RECENT_DAYS]
     ticked = 0
-    for f in work:
-        if days(f) <= RECENT_DAYS and ticked < 10 and weight(f) < 2:
-            ticked += suggest(f, 150_000, "Latest version")
+    for f in sorted(fresh, key=lambda f: (weight(f), not f["named"], -f["time"])):
+        why = "Named in a handover" if f["named"] else "Latest version"
+        why = "Decisions, plan, review or notes" if f["rank"] == 2 else why
+        if ticked < 24:
+            ticked += suggest(f, 100_000, why)
     latest = [f for f in work if "why" in f]
     rest = [f for f in work if "why" not in f]
     older = sorted((f for f in text if f["old"]), key=lambda f: -f["time"])

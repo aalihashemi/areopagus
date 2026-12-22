@@ -15,10 +15,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import team as T
 import peer as P
-import scan
+import scan, kinds
 from team import clients, Stop, require
 
-PROTOCOL = 3
+PROTOCOL = 5
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -64,6 +64,7 @@ class Bridge:
         self.job = None  # dict(folder, cancel, thread)
         self.queue = []
         self.pending = None  # dict(cp, event, answer)
+        self.helper = None  # cancels a request for proposed stages
         self.closing = False
 
     # ---------- messages ----------
@@ -88,7 +89,12 @@ class Bridge:
             cmd = str(q.pop("cmd", ""))
             fn = getattr(self, "do_" + cmd, None) if re.fullmatch(r"[a-z_]{2,30}", cmd) else None
             require(fn, "Unknown command.")
-            if cmd in ("pick", "accounts", "scan"):  # these wait on a person, the clients or a large folder
+            if cmd in (
+                "pick",
+                "accounts",
+                "scan",
+                "propose",
+            ):  # these wait on a person, a client or a large folder
                 threading.Thread(target=self.reply, args=(rid, fn, q), daemon=True).start()
             else:
                 self.reply(rid, fn, q)
@@ -151,6 +157,8 @@ class Bridge:
             platform=sys.platform,
             defaults=T.defaults(),
             templates=T.TEMPLATES,
+            kinds=kinds.load(),
+            continuing=T.CONTINUE,
             companies=T.COMPANIES,
             max_members=T.MAX_MEMBERS,
             checkpoints=T.CHECKPOINTS,
@@ -241,9 +249,14 @@ class Bridge:
         require(re.fullmatch(r"[^\\/:*?\"<>|]{1,120}\.json", str(name)), "Choose a saved profile.")
         c = T.upgrade(T.load(root / "Team_Reviews" / name))
         turned = c["mode"] != T.PEER
-        if turned:  # a turn-mode profile keeps its task and files; its fixed roles do not apply here
-            c |= dict(mode=T.PEER, seed="") | {a: "" for a in T.AGENTS if c[a] == T.V1_ROLES[a]}
+        if turned:
+            c = self.as_peer(c)
         return dict(config=self.with_members(c), converted=turned)
+
+    @staticmethod
+    def as_peer(c):
+        """A turn-mode setup keeps its task and files; its fixed roles do not apply here."""
+        return c | dict(mode=T.PEER, seed="") | {a: "" for a in T.AGENTS if c[a] == T.V1_ROLES[a]}
 
     @staticmethod
     def with_members(c):
@@ -281,6 +294,34 @@ class Bridge:
                 bad.append(f"{Path(str(f)).name}: {e}")
         return dict(files=good, errors=bad)
 
+    # ---------- your own kinds of work ----------
+    def do_kinds(self, save=None, remove=""):
+        name = ""
+        if save is not None:
+            require(isinstance(save, dict), "The kind of work is missing.")
+            name = kinds.save(*(str(save.get(k) or "") for k in ("name", "stages", "criteria")))
+        if remove:
+            kinds.remove(str(remove))
+        return dict(kinds=kinds.read(), name=name)
+
+    def do_propose(self, name, about, member):
+        """Ask one member for stages and criteria. It gets the typed words only and can run beside a review."""
+        require(isinstance(member, dict), "Choose a council member.")
+        with self.state:
+            require(not self.helper, "Stages are already being proposed.")
+            cancel = self.helper = threading.Event()
+        try:
+            return kinds.propose(name, about, member, cancel)
+        finally:
+            with self.state:
+                self.helper = None
+
+    def do_propose_stop(self):
+        with self.state:
+            if self.helper:
+                self.helper.set()
+        return True
+
     def do_models(self, save=None):
         if save is not None:
             require(isinstance(save, dict), "The model settings are missing.")
@@ -316,7 +357,10 @@ class Bridge:
                 "read-only sandbox. Keep secrets and unfiled material you do not want to send out of this folder."
             )
         if c["web"]:
-            out.append("Web search is on. Search queries may disclose information to other services.")
+            out.append(
+                "Web access is on: members may search and open public pages. Search words and addresses go to other services, and a page "
+                "can try to mislead a member. Leave it off for unpublished work unless they need public sources."
+            )
         if c["checkpoints"] != "Off":
             out.append(
                 "The review pauses for you at checkpoints"
@@ -380,7 +424,16 @@ class Bridge:
         root = self.root(root)
         c = self.config(config)
         _, text = P.prepare(root, c)
-        return self.shown(root, c, text, self.token(c, text))
+        out = self.shown(root, c, text, self.token(c, text))
+        with self.state:
+            ahead = ([self.job["folder"]] if self.job else []) + self.queue
+        if any(f.parent.parent == root for f in ahead):
+            out["warnings"].insert(
+                0,
+                "Another round of this project is still running or queued. This one waits for it, but uses the files as they are "
+                "now: the other round's result and handover are not included. To build on them, start this round after it ends.",
+            )
+        return out
 
     def do_start(self, root, config, token):
         root = self.root(root)
@@ -460,14 +513,14 @@ class Bridge:
         self.event("queue", waiting=[str(x) for x in self.queue], busy=bool(self.job))
 
     def begin(self, folder):
-        cancel = threading.Event()
+        cancel, redo = threading.Event(), threading.Event()
         expected = T.signature(T.load(folder / "status.json"))
-        self.job = dict(folder=folder, cancel=cancel)
-        th = threading.Thread(target=self.work, args=(folder, cancel, expected), daemon=True)
+        self.job = dict(folder=folder, cancel=cancel, redo=redo)
+        th = threading.Thread(target=self.work, args=(folder, cancel, redo, expected), daemon=True)
         self.job["thread"] = th
         th.start()
 
-    def work(self, folder, cancel, expected):
+    def work(self, folder, cancel, redo, expected):
         self.event("started", folder=str(folder))
         err, waiting = None, False
         try:
@@ -477,6 +530,7 @@ class Bridge:
                 cancel,
                 ask=lambda cp: self.ask(cp, cancel),
                 expected=expected,
+                redo=redo,
             )
         except P.Waiting as e:
             err, waiting = str(e), True
@@ -513,9 +567,26 @@ class Bridge:
         cp = box["cp"]
         return {
             k: cp[k] for k in ("key", "folder", "title", "lead", "summary", "recommended", "wait")
-        } | dict(options=[list(o) for o in cp["options"]], until=end)
+        } | dict(
+            options=[list(o) for o in cp["options"]],
+            questions=cp.get("questions") or [],
+            files=cp.get("files") or [],
+            until=end,
+        )
 
-    def do_answer(self, key, choice="", comment=""):
+    def do_note(self, folder, text, restart=False):
+        """The owner's comment to a review that is not finished. The next request carries it; restart ends the running
+        request and asks it again with the comment."""
+        folder = self.folder(folder)
+        notes = P.add_note(folder, text)
+        restarted = False
+        with self.state:
+            if restart and self.live(folder) and not self.pending:
+                self.job["redo"].set()
+                restarted = True
+        return dict(notes=notes, restarted=restarted)
+
+    def do_answer(self, key, choice="", comment="", files=()):
         with self.state:
             box = self.pending
             require(box and box["cp"]["key"] == key, "That question is no longer open.")
@@ -523,7 +594,7 @@ class Bridge:
                 require(choice in [o[0] for o in box["cp"]["options"]], "Unknown answer.")
                 comment = str(comment or "").strip()
                 require(choice != "revise" or comment, "Write what should change first.")
-                box["answer"] = dict(choice=choice, comment=comment)
+                box["answer"] = dict(choice=choice, comment=comment, files=[str(f) for f in files])
             box["event"].set()  # without a choice the review pauses here
         return True
 
@@ -549,11 +620,37 @@ class Bridge:
         raw = T.load(folder / "status.json")
         return self.peer_info(folder) if P.is_peer(raw) else self.turn_info(folder)
 
+    def do_setup(self, folder):
+        """The setup a review runs with. It never changes; the app shows it, or copies it for the next round."""
+        folder = self.folder(folder)
+        raw = T.load(folder / "status.json")
+        peer = P.is_peer(raw)
+        s = P.readrun(folder)[0] if peer else T.readrun(folder)[0]
+        c = T.upgrade(s["settings"])
+        next_one = c if peer else self.as_peer(c)
+        members = self.people(c, clients.member_settings(T.council(c)))
+        for m in members:  # effort is a setting of this computer; a saved reply says what was really used
+            used = [str(r.get("model") or "") for r in s["results"] if r["name"] == m["id"]]
+            got = re.search(r", effort (\w+)$", used[-1]) if used else None
+            m["effort"] = got.group(1) if got else ("" if used else m["effort"])
+            m["focus"] = next(x["focus"] for x in T.council(c) if x["id"] == m["id"])
+        return dict(
+            root=str(folder.parent.parent),
+            peer=peer,
+            mode=c["mode"],
+            level=P.level(c),
+            settings=c | dict(budget=c["budget"] + s.get("extra", 0)),
+            stages=P.parse_stages(c["stages"]) if peer else [],
+            members=members,
+            config=self.with_members(next_one),
+        )
+
     def files(self, folder):
         order = [
             "Final.md",
             "Handover.md",
             "Recommendation.md",
+            "Brief.md",
             "All_Stages.md",
             "Decisions.md",
             "Open_Questions.md",
@@ -602,6 +699,13 @@ class Bridge:
                 else None
             ),
             ended_after=s.get("ended_after"),
+            briefing=bool(c.get("briefing")),
+            folder_access=c["folder"],
+            notes=[
+                x
+                | dict(used=next((i + 1 for i, r in enumerate(s["results"]) if r.get("notes", 0) > j), None))
+                for j, x in enumerate(P.owner_notes(folder))
+            ],
             replies=[
                 dict(
                     key=r["key"],
@@ -680,8 +784,13 @@ class Bridge:
             job = self.job
             if job:
                 job["cancel"].set()
+            if self.helper:
+                self.helper.set()
         if job:
             job["thread"].join(20)
+        end = time.time() + 5
+        while self.helper and time.time() < end:  # let it close the client it started
+            time.sleep(0.1)
 
 
 def serve(source, out):

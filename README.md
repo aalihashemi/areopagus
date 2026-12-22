@@ -16,6 +16,8 @@ A council has two to five members from Claude Code, OpenAI Codex and Google's An
 - **No agent is in charge.** The stronger version becomes the base, whoever wrote it, and every other member has to check the result.
 - **Your council.** Mix companies and models, and choose who drafts and who only advises. An adviser has no version to defend.
 - **Evidence over confidence.** At the Quality level, a serious objection must quote the passage and its evidence, or it counts as minor.
+- **They ask before they write.** Every member first proves it can open your files, reads the project and agrees on a one-page brief with your answers to their questions.
+- **You can steer.** Send a comment at any time. Every later request carries it, and it wins over their earlier decisions.
 - **You break the ties.** When the agents split or have a question, you see the options with a recommendation. You can also let it continue on its own.
 - **Picks up where you left off.** Open a project folder and it finds the latest versions, handovers and earlier results, then continues.
 - **Long work in stages.** A paper or a design moves from outline to draft to revision, and each stage builds on the agreed results before it.
@@ -29,6 +31,19 @@ Areopagus is a small desktop app (Python and Tkinter, no other dependencies), wi
 
 > Status: early. These CLIs change their command-line options often. Areopagus checks for every option it needs and stops before sending anything if one is missing. Please open an issue when that happens.
 
+## The briefing
+
+A new review starts with a briefing, so nobody drafts from a vague task or without your files:
+
+1. **Access.** Each member with folder access must open one of your files and copy a line that only the file contains. If one cannot, nothing is drafted: you see the error and choose to try again or to let it work from the shared text only.
+2. **Reading.** Every member reads the materials and, with folder access, the current files of the project. Each reports what it opened, the limits you set, the facts and decisions to respect, conflicts between files and what is missing.
+3. **Brief and questions.** One member turns the reports into a brief of at most 600 words: the deliverable and its maximum size, what must be in it, what to leave out, and the checks the final has to pass. Repeated questions are merged, and at most seven remain.
+4. **Your answers.** Pick an option for each question or write your own, correct the brief, and tick which extra files every member should get in full. Then the first stage starts.
+
+Every later request carries the brief and your answers, and the checks and audits hold the result against them. The briefing takes about one request per member, one for the brief and a short one per member with folder access. Untick **Start with a briefing** to skip it. With checkpoints off, the recommended answers are used.
+
+**Guide them** is open for the whole review. A comment goes with the next request and every one after it. **Send and restart the current step** applies it right away. If a stage's result was already written, it is revised with your comment.
+
 ## How a stage works (Peer mode)
 
 ```
@@ -41,7 +56,10 @@ Areopagus is a small desktop app (Python and Tkinter, no other dependencies), wi
 2. **Blind ranking.** Every member, advisers included, ranks all versions, labelled A, B, C and so on in random order with the authors hidden. Problems are marked MUST-FIX or MINOR. Models tend to favour their own writing, so nobody is told which version is theirs, and every request is a fresh session. Advisers also say what every version is missing.
 3. **Base.** The version that a majority ranks first becomes the base. A majority counts only if members from more than one company are in it, because models from one company tend to like the same writing. Without such a majority the best combined ranking is recommended, and you choose if checkpoints are on.
 4. **Merge.** The base author fixes valid problems and merges the best details of the other versions and the advice, with a decision log.
+   Merging is choosing, not adding: the final has to stay within the size of the base and your limits.
 5. **Check.** Every other member checks the merged result. The author concedes or answers each objection, and only the members who objected check again.
+
+A final that misses the task, goes beyond it or breaks a size limit counts as a must-fix. If it still grows by more than a quarter while objections are answered, you are asked to look at it.
 
 A stage marked `(quick)` is cheaper: one member drafts, the others review, and the drafter finalizes. Nothing more is sent when all reviewers agree.
 
@@ -65,7 +83,7 @@ Peer mode has two levels, set with **Level**. **Quality** spends more work on ea
 
 **Standard** uses one version from each drafting member, one round of objections and no audits.
 
-Requests per stage:
+Requests per stage, after the briefing:
 
 | Council | Quality, full | Quality, quick | Standard, full | Standard, quick |
 |---|---|---|---|---|
@@ -92,6 +110,8 @@ Templates fill in stages and quality criteria that you can edit:
 | Proposal | Outline → Full proposal → Requirements check (quick) |
 | Product version | Current state and goals → Concepts → Specification |
 
+**Your own kind of work.** Choose **Other** in the app when none of these fits. Write the stages yourself, or describe the work and let one member propose stages and criteria; that takes one request and sends only the words you typed. **Keep these stages as a kind of work** adds them to the list for every project. In the window, choose **Custom** and then **Keep mine as…**. They are stored in `my_kinds.json` next to the engine and never leave your computer.
+
 **Brainstorm** keeps every distinct idea when versions are merged, then narrows them to a shortlist with a quick test for each. Different models can still think alike, so add your own ideas to the task as well. **Content** works best when you add a few samples of your own writing to the shared files and describe the audience and voice in the task; otherwise merged text can sound generic.
 
 ### Continue a project
@@ -102,11 +122,12 @@ Open a folder that already has work in it and the council picks up where it was 
 - **The latest version of each document**: `Plan_RevD` over `Plan_RevC`, a new file over the same name in an older folder. Folders named archive, old, backup and similar are set aside, whatever their dates.
 - **Earlier council results** in `Team_Reviews`, newest first, and any review that was not finished.
 
-Tick or untick what they should start from, and say what to work on if you know. Then they run three stages:
+Files that a handover names come first, and texts that only describe a tool in the folder are left out.
 
-1. **Where it stands**: what is finished, decided and open, and where a handover and the files disagree. If you named no step, they ask you which one to do, with a recommendation.
-2. **Next step**: that step, done completely. Changes come as replacement text with the file and section they belong to.
-3. **Handover**: saved as `Handover.md` with the result. The next time you continue, they start from it.
+Tick or untick what they should start from, and say what to work on if you know. The briefing works out where the project stands and asks which step to do, unless you named one. Then they run two stages:
+
+1. **Next step**: that step, done completely and nothing beyond it. Changes come as replacement text with the file and section they belong to.
+2. **Handover**: saved as `Handover.md` with the result. The next time you continue, they start from it.
 
 Every member gets a map of the folder: file names, dates and which files are older versions. **Folder access is on in this mode**, so Claude and Codex members can open other files, such as figures and PDFs, read-only. Hidden files and files named like a password or key are left out of the search and the map, but folder access itself does not block them, so keep secrets out of the folder. Your project files are never changed.
 
@@ -121,6 +142,10 @@ Choose when the review asks you:
 A checkpoint shows their questions, each with a recommended option, the agreed result and how it was decided. You can accept (the recommended options are used unless your comments say otherwise), revise the stage with your comments, or finish with the current result. Your comments go to every later request.
 
 **Auto-continue** takes the recommended option after the minutes you set, so an unattended run never waits all night. 0 waits for you. Closing the dialog pauses the review; **Resume** reopens it.
+
+### The next round
+
+Each review keeps its own copy of its setup. Open it at any time under **Setup** in the review, also while it runs. **Setup for the next round** is separate: change the task, the council, the stages or the limits while something runs, and start it now or later. Every project remembers its own. A round that you queue behind a running one uses the files as they are at that moment, so start it afterwards if it should build on the running one's result.
 
 ### Budget and queue
 
@@ -172,7 +197,7 @@ Set `PYTHON` to use a specific interpreter with `start.sh`.
 2. Open the artifact, choose **Share > Install as app**, open the app and allow full access.
 3. Enter the folder you unpacked. The app remembers it.
 
-Everyone adds their own copy because Claude allows full access only to apps you made yourself or, on Team and Enterprise plans, apps made in your organization. Read the page first if you like: it is one plain file with no third-party scripts. It starts `bridge.py`, which runs the same engine as the window, so projects and reviews are shared between the two. It runs Peer reviews; the turn modes stay in the window. Keep the app open while a review runs. Closing it stops the review, and **Resume** continues it.
+Everyone adds their own copy because Claude allows full access only to apps you made yourself or, on Team and Enterprise plans, apps made in your organization. Read the page first if you like: it is one plain file with no third-party scripts. It starts `bridge.py`, which runs the same engine as the window, so projects and reviews are shared between the two. It runs Peer reviews; the turn modes stay in the window. Keep the app open while a review runs. Closing or updating it stops the review, and **Resume** continues it.
 
 ### First review
 
@@ -190,18 +215,21 @@ Each review is saved under `Team_Reviews/<run>` in the project folder:
 |---|---|
 | `Final.md` | The agreed final result |
 | `All_Stages.md`, `Stage_N_Result.md` | The agreed result of each stage |
+| `Brief.md` | The brief they worked from |
+| `Handover.md` | What the next session starts from, when you continue a project |
 | `Decisions.md` | Votes, must-fix counts, decision logs, objections and your answers |
 | `Open_Questions.md` | Questions left for you, and the options that were used |
 | `NN_*.md` | Every reply, numbered in order |
-| `Materials.md`, `status.json` | The input snapshot and run state, with hashes that detect edits |
+| `Owner_guidance.json` | Your comments during the review |
+| `Materials.md`, `Added_materials.md`, `status.json` | The input snapshot and run state, with hashes that detect edits |
 
 Runs can be resumed after any stop. Completed replies are never requested again.
 
 ## Access and privacy
 
 - By default the models see only the files you add. They run with no tools, no shell and no web access. **Continue a project** turns folder access on; you can untick it.
-- **Let Claude and Codex read the project folder** gives those members read-only access so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. Keep secrets out of that folder.
-- **Web search** allows public checks. Search queries leave your machine.
+- **Let Claude and Codex read the project folder** gives those members read-only access so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. On Windows, Areopagus tells Codex which of its sandboxes to use, because without one Codex refuses every command: your own choice from Codex's `config.toml`, or `unelevated`, which needs no administrator setup. Keep secrets out of that folder.
+- **Web access** lets members search and open public pages. Search words and addresses leave your machine, and a page can try to mislead a member, so leave it off for unpublished work unless they need public sources.
 - **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed.
 - Google may use what you send through Antigravity to improve its products unless you turn that off: run `agy`, type `/config` and switch off **Enable Telemetry**. Do this before you send confidential work.
 - Materials and replies go to the companies of your council members under your own accounts. The preview names them and shows what is sent.
@@ -229,7 +257,8 @@ Use those for code and quick decisions. Areopagus is for longer documents built 
 ```
 clients.py    CLI discovery, command lines, output parsing
 team.py       settings, templates, council members, turn modes, run records
-peer.py       Peer mode: stages, blind review, merge, checkpoints, budget
+peer.py       Peer mode: briefing, stages, blind review, merge, checkpoints, budget
+kinds.py      your own kinds of work, and proposed stages
 scan.py       finds the latest work and handovers of an existing project
 desk.py       the window
 selftest.py   offline tests with synthetic replies
