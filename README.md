@@ -2,7 +2,7 @@
 
 ![Areopagus: great minds don't think alike. Four AI agents stand around a voting urn on a hill at night, and an owl tosses in the deciding pebble.](docs/banner.png)
 
-**Great minds don't think alike.** Areopagus makes AI agents work on the same document as peers. Each writes its own complete version, they review all the versions without knowing who wrote which, and one final is agreed, merged and checked. You step in only when they disagree or need a decision.
+**A council of AI agents for work that takes real thinking. You break the ties.** Areopagus makes AI agents work on the same document as peers. Each writes its own complete version, they review all the versions without knowing who wrote which, and one final is agreed, merged and checked. You step in only when they disagree or need a decision.
 
 It starts with two agents, Claude Code and OpenAI Codex. More are planned.
 
@@ -23,7 +23,7 @@ It can also discuss or draft code inside a document, but it never edits your sou
 
 ## About the app
 
-Areopagus is a small desktop app (Python and Tkinter, no other dependencies). It drives the official Claude Code and Codex command-line tools you already have installed and signed in. It never handles your credentials.
+Areopagus is a small desktop app (Python and Tkinter, no other dependencies), with an optional page that runs it as a Claude desktop app. It drives the official Claude Code and Codex command-line tools you already have installed and signed in. It never handles your credentials.
 
 > Status: early. Both CLIs change their command-line options often. Areopagus checks for every option it needs and stops before sending anything if one is missing. Please open an issue when that happens.
 
@@ -106,7 +106,11 @@ Areopagus finds each CLI in this order: the path in `AREOPAGUS_CLAUDE` or `AREOP
 
 ## Start
 
-Windows:
+There is nothing to build. Choose **Code > Download ZIP** on GitHub, unpack it anywhere, then use one of these.
+
+### In its own window
+
+Windows (double-click `start.cmd`, or use a terminal):
 
 ```
 start.cmd          opens the window
@@ -123,6 +127,16 @@ sh start.sh test
 ```
 
 Set `PYTHON` to use a specific interpreter with `start.sh`.
+
+### As a Claude desktop app
+
+`app/index.html` is a finished app page for Claude's **Install as app** (beta, Claude for Mac or Windows 6.28899.0 or later). It shows each step of a review on the way up the hill and asks for your vote when the agents split.
+
+1. In Claude, attach `app/index.html` and ask: *Publish this file unchanged as an artifact, with the `desktop` capability.*
+2. Open the artifact, choose **Share > Install as app**, open the app and allow full access.
+3. Enter the folder you unpacked. The app remembers it.
+
+Everyone adds their own copy because Claude allows full access only to apps you made yourself or, on Team and Enterprise plans, apps made in your organization. Read the page first if you like: it is one plain file with no third-party scripts. It starts `bridge.py`, which runs the same engine as the window, so projects and reviews are shared between the two. It runs Peer reviews; the turn modes stay in the window. Keep the app open while a review runs. Closing it stops the review, and **Resume** continues it.
 
 ### First review
 

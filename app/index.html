@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Areopagus</title>
+<meta name="claude:search" content="A desktop app where two AI agents work on the same document as peers. You describe a task, add files and pick stages; the agents write independent versions, rank them blind, merge, check and audit one final, and ask you to break ties. A night scene of a hill shows each step as pebbles on the way to the summit. Also known as an AI council, a multi-agent review tool or a model debate app. It runs a local engine and works fully only when installed from the Claude desktop app.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "notifications"]}</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* One night palette in both themes: the hill, the pebbles of each agent, gold for the owner's vote, cream paper for the ballot. */
+:root{color-scheme:dark;--night:#0f1e33;--deep:#0b1728;--ridge:#162842;--rise:#1b2f4c;--line:#304a6e;--ink:#f3ebdd;--soft:#b4c1d4;--stone:#c2b088;--gold:#e0b655;--claude:#e58658;--codex:#55bfa6;--paper:#f3ebdd;--paperink:#1a2638;--bad:#ff9d8a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--night);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;font-weight:600;line-height:1.2}
+.title{font-family:Cinzel,Georgia,serif;font-weight:600;letter-spacing:.01em}
+p{margin:0}.soft{color:var(--soft)}.small{font-size:14px;line-height:1.45}.bad{color:var(--bad)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;background:transparent;cursor:pointer;font-weight:500}
+button:hover{background:var(--rise)}button:disabled{opacity:.5;cursor:default}
+button.go{background:var(--gold);border-color:var(--gold);color:#1b1a14;font-weight:600}button.go:hover{background:#ecc873}
+button.bare{border-color:transparent;padding-inline:10px}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+input,select,textarea{width:100%;min-height:44px;padding:9px 12px;background:var(--deep);border:1px solid var(--line);border-radius:8px}
+textarea{resize:vertical;line-height:1.5;display:block}select{appearance:auto}
+input[type=checkbox]{width:22px;min-height:22px;height:22px;accent-color:var(--gold);flex:none;margin:1px 0 0}
+label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
+[hidden]{display:none!important}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.grow{flex:1 1 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{display:grid;grid-template-columns:272px minmax(0,1fr);height:100%}
+#side{background:var(--deep);display:flex;flex-direction:column;min-height:0;padding:18px 14px 12px;gap:14px}
+#brand{display:flex;align-items:center;gap:10px;font-size:23px;padding:0 4px}
+#brand svg{flex:none}
+#project{text-align:left;width:100%;background:var(--ridge)}
+#project b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#project span{display:block;font-size:13px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+#runs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin:0 -6px;padding:0 6px}
+#runs button{width:100%;text-align:left;border-color:transparent;display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 9px;padding:8px 9px;font-weight:400}
+#runs button[aria-current=true]{background:var(--rise)}
+#runs i{width:11px;height:11px;border-radius:50%;margin-top:6px;border:2px solid var(--soft)}
+#runs i.complete{background:var(--soft)}#runs i.live{background:var(--codex);border-color:var(--codex);animation:breathe 1.8s ease-in-out infinite}
+#runs i.asks{background:var(--gold);border-color:var(--gold)}
+#runs b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#runs small{grid-column:2;font-size:13px;color:var(--soft)}
+#tools{display:flex;flex-wrap:wrap;gap:2px;border-top:1px solid var(--line);padding-top:8px}#tools button{font-size:14px}
+#main{display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+#notice{background:var(--rise);padding:10px clamp(16px,3vw,32px)}
+@keyframes breathe{50%{opacity:.35}}
+@media(max-width:820px){#app{display:block;height:auto}#main{overflow:visible}#side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 16px;gap:10px}#project{padding:5px 14px}#runs{grid-column:1/-1;flex-direction:row;overflow-x:auto;gap:6px;margin:0;padding:0}#runs button{flex:0 0 auto;width:auto;max-width:270px}#brand{font-size:21px}#tools{grid-row:1;grid-column:2;border:0;padding:0}#tools button{padding-inline:8px}}
+@media(max-width:520px){#tools{grid-row:auto;grid-column:1/-1}#brand{grid-column:1/-1}}
+</style>
+<div id="app">
+  <aside id="side">
+    <div id="brand" class="title"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M1 30C9 28 12 17 18 15s9 9 15 15Z" fill="#1b2f4c"/><path d="M12 14h12v-2.4H12Zm1 1h2.2v7H13Zm3.9 0h2.2v7h-2.2Zm3.9 0H23v7h-2.200Z" fill="#c2b088"/><circle cx="18" cy="6" r="3.600" fill="#e0b655"/></svg><span>Areopagus</span></div>
+    <button id="project"><b>Choose a project folder</b><span></span></button>
+    <button id="new" class="go">New review</button>
+    <nav id="runs" aria-label="Reviews in this project"></nav>
+    <div id="tools"><button id="t-models" class="bare">Models</button><button id="t-accounts" class="bare">Check accounts</button><button id="t-engine" class="bare">Engine</button></div>
+  </aside>
+  <main id="main">
+    <div id="notice" class="row" hidden></div>
+
+    <style>
+    #run{display:flex;flex-direction:column}
+    #scene{position:relative;background:linear-gradient(#0b1728,#14263f 78%)}
+    #scenehead{padding:20px clamp(16px,3vw,32px) 0;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+    #scenehead h1{font-size:clamp(24px,3vw,34px);line-height:1.1;flex:1 1 320px;text-wrap:balance}
+    #stages{display:flex;gap:6px;overflow-x:auto;padding:12px clamp(16px,3vw,32px) 0}
+    #stages button{flex:none;font-size:14px;border-radius:22px;border-color:var(--line)}#stages button[aria-pressed=true]{background:var(--rise);border-color:var(--stone)}
+    #hill{display:block;width:100%;height:270px}
+    #hill text{font:500 14px Inter,"Segoe UI",sans-serif;fill:var(--ink)}#hill .pend{fill:#8fa1ba}
+    #hill g.peb{cursor:pointer}#hill g.peb:focus-visible{outline:none}#hill g.peb:focus-visible .rim{stroke:var(--gold);stroke-width:3}
+    #hill .now{animation:breathe 1.6s ease-in-out infinite}
+    #legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;color:var(--soft);padding:10px clamp(16px,3vw,32px) 12px;background:var(--rise)}
+    #legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;vertical-align:-1px}
+    #strip{background:var(--ridge);padding:14px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+    #strip h2{font-size:18px}#state{flex:1 1 320px}
+    #meter{height:6px;border-radius:3px;background:var(--deep);overflow:hidden;margin-top:8px;max-width:460px}#meter i{display:block;height:100%;background:var(--stone)}
+    </style>
+    <section id="run" hidden>
+      <div id="scene">
+        <div id="scenehead"><h1 id="r-title" class="title"></h1><span id="r-meta" class="soft small"></span></div>
+        <div id="stages" role="group" aria-label="Stages"></div>
+        <svg id="hill" role="group" aria-label="Progress of this stage"></svg>
+      </div>
+      <div id="legend"><span><i style="background:var(--claude)"></i>Claude</span><span><i style="background:var(--codex)"></i>Codex</span><span><i style="background:var(--gold)"></i>Your vote</span><span id="votes"></span></div>
+      <div id="strip"><div id="state"><h2 id="s-title"></h2><p id="s-sub" class="soft small"></p><div id="meter"><i></i></div></div><div id="s-actions" class="row"></div></div>
+
+      <style>
+      #ballot{background:var(--paper);color:var(--paperink);padding:22px clamp(16px,3vw,32px) 24px}
+      #ballot h2{font-size:clamp(21px,2.4vw,27px)}#ballot .lead{font-weight:500;margin:8px 0 14px;max-width:76ch}
+      #ballot .doc{max-height:min(46vh,460px);overflow-y:auto;background:#fffaf0;border:1px solid #d8c9a8;border-radius:8px;padding:6px 20px 18px}
+      #ballot textarea{background:#fffdf8;border-color:#b9a87f}#ballot label{display:block;margin:14px 0}
+      #ballot button{border-color:#8d7c54}#ballot button:hover{background:#e6dac0}#ballot button.go{background:#17263c;border-color:#17263c;color:var(--paper)}#ballot button.go:hover{background:#29405f}
+      #ballot .vote{position:sticky;bottom:0;background:var(--paper);padding:12px 0;margin-bottom:-12px}
+      #ballot :focus-visible{outline-color:#17263c}
+      </style>
+      <div id="ballot" hidden></div>
+
+      <style>
+      #tabs{display:flex;gap:4px;overflow-x:auto;padding:14px clamp(16px,3vw,32px) 0;border-bottom:1px solid var(--line)}
+      #tabs button{flex:none;border:0;border-radius:8px 8px 0 0;color:var(--soft)}#tabs button[aria-selected=true]{background:var(--ridge);color:var(--ink)}
+      #sheet{padding:20px clamp(16px,3vw,32px) 60px}
+      #sheet .bar{margin-bottom:12px}
+      .doc{line-height:1.6;overflow-wrap:break-word}.doc>*{max-width:78ch}.doc h1,.doc h2,.doc h3,.doc h4{margin:1.3em 0 .4em;line-height:1.25}.doc h1{font-size:26px}.doc h2{font-size:21px}.doc h3{font-size:18px}.doc h4{font-size:16px}
+      .doc p,.doc ul,.doc ol,.doc pre,.doc blockquote,.doc .tbl{margin:.7em 0}.doc ul,.doc ol{padding-left:1.5em}.doc li{margin:.25em 0}.doc li>p{margin:.2em 0}
+      .doc pre{background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;max-width:100%;font-size:14px;line-height:1.5}.doc code{font-family:Consolas,ui-monospace,monospace;font-size:.92em;overflow-wrap:anywhere}.doc pre code{overflow-wrap:normal}
+      .doc blockquote{border-left:2px solid currentColor;padding-left:14px;opacity:.9;margin-left:0}.doc a{color:inherit}
+      .doc .tbl{overflow-x:auto;max-width:100%}.doc table{border-collapse:collapse;font-size:15px}.doc th,.doc td{border:1px solid var(--line);padding:7px 11px;text-align:left;vertical-align:top;min-width:90px}
+      #ballot .doc th,#ballot .doc td{border-color:#d0bf98}#ballot .doc pre{background:#f1e6cf;border-color:#d0bf98}
+      #replies button{width:100%;text-align:left;display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:11px 4px;font-weight:400}
+      #replies i{width:12px;height:12px;border-radius:50%}#replies small{color:var(--soft);font-size:14px}
+      #log{white-space:pre-wrap;font-size:15px;color:var(--soft);line-height:1.7;overflow-wrap:anywhere}
+      </style>
+      <div id="tabs" role="tablist" aria-label="Documents of this review"></div>
+      <div id="sheet" role="tabpanel"></div>
+    </section>
+
+    <style>
+    #compose{padding:22px clamp(16px,3vw,32px) 0;flex:1;display:flex;flex-direction:column}
+    #compose h1{font-size:clamp(25px,3vw,34px);margin-bottom:4px}
+    #form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 36px;margin:18px 0 26px;align-items:start}
+    #form>div{display:grid;gap:18px}
+    #form label{display:block}
+    .chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{border-radius:22px}.chips button[aria-pressed=true]{background:var(--paper);color:var(--paperink);border-color:var(--paper)}
+    .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+    .check{display:flex!important;gap:12px;align-items:flex-start;min-height:44px;cursor:pointer}
+    #files{list-style:none;margin:0 0 8px;padding:0}#files li{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}#files span{flex:1;overflow-wrap:anywhere;padding:8px 0}#files button{padding:6px 10px;font-size:14px}
+    details{border-top:1px solid var(--line);padding-top:6px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:15px}details[open]{display:grid;gap:14px}
+    #foot{position:sticky;bottom:0;background:var(--deep);margin:auto calc(-1*clamp(16px,3vw,32px)) 0;padding:12px clamp(16px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+    #foot p{flex:1 1 300px}
+    @media(max-width:1060px){#form{grid-template-columns:minmax(0,1fr)}}
+    </style>
+    <section id="compose" hidden>
+      <h1 class="title">Put a question to the council</h1>
+      <p class="soft">Both agents get the same task and files. They work apart, judge blind, and ask you when they split.</p>
+      <div id="form">
+        <div>
+          <label><b>Name</b><input id="f-title" autocomplete="off"></label>
+          <label><b>Task and what to deliver</b><textarea id="f-brief" rows="8" placeholder="Say what you want, for whom, and any limits. The clearer the task, the better the drafts."></textarea></label>
+          <div><span class="cap">Shared files</span><ul id="files"></ul><div class="row"><button id="f-add">Add files</button><input id="f-path" class="grow" aria-label="Paste a file path inside the project" placeholder="or paste a file path and press Enter"></div><p id="f-fileinfo" class="soft small" style="margin-top:7px">Text, Markdown, code, CSV, JSON, LaTeX or Word files from the project folder. Drawings and PDFs are not read.</p></div>
+          <label><b>Quality criteria</b><textarea id="f-criteria" rows="4"></textarea></label>
+        </div>
+        <div>
+          <div><span class="cap" id="cap-t">Kind of work</span><div id="f-templates" class="chips" role="group" aria-labelledby="cap-t"></div></div>
+          <label><b>Stages, one per line as Title: what it delivers</b><textarea id="f-stages" rows="7"></textarea><span class="soft small">Add (quick) after a title for a cheaper stage: one drafts, the other reviews.</span></label>
+          <div><span class="cap" id="cap-l">Level</span><div id="f-level" class="chips" role="group" aria-labelledby="cap-l"></div><p class="soft small" style="margin-top:7px">Quality: four independent versions, up to three rounds of objections, two fresh audits. Standard: two versions, one round.</p></div>
+          <label><b>When to ask you</b><select id="f-checkpoints"></select></label>
+          <div class="two"><label><b>Continue alone after (minutes)</b><input id="f-wait" type="number" min="0" max="720" step="5"></label><label><b>Request budget</b><input id="f-budget" type="number" min="3" max="200"></label></div>
+          <p class="soft small" style="margin-top:-10px">0 minutes means it waits for you. The review stops at the budget and asks before using more.</p>
+          <div class="two" id="f-models"></div>
+          <label class="check"><input id="f-folder" type="checkbox"><span>Let both agents read the whole project folder<br><span class="soft small">Read-only, to check facts. Off by default.</span></span></label>
+          <label class="check"><input id="f-web" type="checkbox"><span>Allow web searches for public information<br><span class="soft small">Search words can reveal what you are working on.</span></span></label>
+          <details><summary>Lead and extra focus</summary>
+            <label><b>Lead for quick stages and full ties</b><select id="f-editor"><option value="auto">Take turns by stage</option><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
+            <label><b>Extra focus for Claude</b><textarea id="f-claude" rows="2"></textarea></label>
+            <label><b>Extra focus for Codex</b><textarea id="f-codex" rows="2"></textarea></label>
+          </details>
+        </div>
+      </div>
+      <div id="foot"><p id="f-estimate" class="small"></p><select id="f-profiles" aria-label="Open a saved setup" style="width:auto;max-width:220px"></select><button id="f-save">Save setup</button><button id="f-go" class="go">Preview and start</button></div>
+    </section>
+
+    <style>
+    #gate{margin:auto;padding:32px clamp(16px,4vw,48px);max-width:680px;display:grid;gap:16px}#gate h1{font-size:clamp(28px,4vw,40px)}
+    #gate ul{margin:0;padding-left:1.2em;display:grid;gap:6px}
+    dialog{border:1px solid var(--line);border-radius:12px;background:var(--ridge);color:var(--ink);padding:0;width:min(820px,calc(100vw - 32px));max-height:calc(100% - 40px)}
+    dialog::backdrop{background:#050c16cc}
+    dialog form,dialog .in{display:flex;flex-direction:column;gap:14px;padding:22px 24px;max-height:calc(100vh - 60px)}
+    dialog h2{font-size:23px}dialog pre{margin:0;flex:1 1 340px;min-height:120px;overflow:auto;background:var(--deep);border:1px solid var(--line);border-radius:8px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.55 Inter,"Segoe UI",sans-serif}
+    dialog .end{justify-content:flex-end}
+    dialog ul{margin:0;padding-left:1.2em;display:grid;gap:5px}
+    #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--paper);color:var(--paperink);padding:12px 18px;border-radius:8px;max-width:min(640px,calc(100vw - 32px));z-index:9;box-shadow:0 8px 28px #0008}
+    </style>
+    <section id="gate" hidden></section>
+  </main>
+</div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+
+<script type="module">
+// ---------- small helpers ----------
+// Everything shown from files, models or the engine is set as text, never as markup: this page can run programs.
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+function fillNode(e, props, kids) {
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
+  return e;
+}
+const h = (tag, props, ...kids) => fillNode(document.createElement(tag), props, kids);
+const s = (tag, props, ...kids) => fillNode(document.createElementNS(NS, tag), props, kids);
+const NAMES = { claude: "Claude", codex: "Codex" };
+const other = a => (a === "claude" ? "codex" : "claude");
+const versionName = v => `${NAMES[v.replace("2", "")]} ${v.endsWith("2") ? 2 : 1}`;
+const store = {
+  get(k) { try { return localStorage.getItem("areopagus." + k) || ""; } catch { return ""; } },
+  set(k, v) { try { localStorage.setItem("areopagus." + k, v); } catch { /* a convenience only */ } },
+};
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text; $("toast").hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6500);
+}
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message || String(e)); } };
+const when = iso => {
+  const d = new Date(iso); if (!iso || isNaN(d)) return "";
+  const same = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], same ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
+
+// ---------- Markdown to nodes (text only, no HTML passes through) ----------
+function inline(text, depth = 0) {
+  const out = [];
+  const re = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\[([^\]\n]{1,300})\]\((https:\/\/[^\s)]{1,800})\)|(https:\/\/[^\s<>()\[\]"']{4,800})|\*([^*\s][^*\n]*)\*|(?<![A-Za-z0-9])_([^_\s][^_\n]*)_(?![A-Za-z0-9])|~~([^~\n]+)~~|<br\s*\/?>/gi;
+  let at = 0, m;
+  while (depth < 5 && (m = re.exec(text))) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    at = re.lastIndex;
+    if (m[1]) out.push(h("code", { text: m[1] }));
+    else if (m[2]) out.push(h("strong", {}, inline(m[2], depth + 1)));
+    else if (m[4]) out.push(h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, inline(m[3], depth + 1)));
+    else if (m[5]) out.push(h("a", { href: m[5], target: "_blank", rel: "noopener noreferrer", text: m[5] }));
+    else if (m[6] || m[7]) out.push(h("em", {}, inline(m[6] || m[7], depth + 1)));
+    else if (m[8]) out.push(h("s", {}, inline(m[8], depth + 1)));
+    else out.push(h("br"));
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+const cells = line => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(x => x.trim().replace(/\\\|/g, "|"));
+const ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
+let breaks = false; // the engine's own checkpoint text puts each fact on its own line
+function blocks(lines, depth = 0) {
+  const out = []; let i = 0;
+  const special = (l, next) => /^\s*(```|~~~|#{1,6}\s|>|([-*_])(\s*\2){2,}\s*$)/.test(l) || ITEM.test(l) || (l.includes("|") && /^\s*\|?\s*:?-{2,}/.test(next || ""));
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) { i++; continue; }
+    if ((m = l.match(/^\s*(```|~~~)/))) {
+      const body = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith(m[1])) body.push(lines[i++]);
+      i++; out.push(h("pre", { tabindex: 0 }, h("code", { text: body.join("\n") }))); continue;
+    }
+    if ((m = l.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/))) { out.push(h("h" + Math.min(m[1].length, 4), {}, inline(m[2]))); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push(h("hr")); i++; continue; }
+    if (/^\s*>/.test(l) && depth < 8) {
+      const body = []; while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push(h("blockquote", {}, blocks(body, depth + 1))); continue;
+    }
+    if (l.includes("|") && /^\s*\|?\s*:?-{2,}[\s:|-]*$/.test(lines[i + 1] || "")) {
+      const head = cells(l), rows = []; i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push(h("div", { class: "tbl", tabindex: 0 }, h("table", {}, h("thead", {}, h("tr", {}, head.map(c => h("th", {}, inline(c))))), h("tbody", {}, rows.map(r => h("tr", {}, head.map((_, j) => h("td", {}, inline(r[j] || "")))))))));
+      continue;
+    }
+    if ((m = l.match(ITEM)) && depth < 8) {
+      const base = m[1].length, ordered = /\d/.test(m[2]);
+      const list = h(ordered ? "ol" : "ul", ordered ? { start: parseInt(m[2]) } : {});
+      while (i < lines.length && (m = lines[i].match(ITEM)) && m[1].length <= base + 1 && /\d/.test(m[2]) === ordered) {
+        const body = [m[3]]; i++;
+        while (i < lines.length) {
+          const x = lines[i], y = x.match(ITEM);
+          if (!x.trim()) { if (/^\s{2,}\S/.test(lines[i + 1] || "")) { body.push(""); i++; continue; } break; }
+          if (y && y[1].length <= base + 1) break;
+          if (!/^\s/.test(x) && special(x, lines[i + 1])) break;
+          body.push(x.replace(new RegExp(`^\\s{0,${base + 4}}`), "")); i++;
+        }
+        const kids = blocks(body, depth + 1);
+        list.append(h("li", {}, kids.length && kids[0].tagName === "P" ? [...kids[0].childNodes, ...kids.slice(1)] : kids));
+        let j = i; while (j < lines.length && !lines[j].trim()) j++;
+        if (j > i && ITEM.test(lines[j] || "")) i = j;
+      }
+      out.push(list); continue;
+    }
+    const body = [l.trim()]; i++;
+    while (i < lines.length && lines[i].trim() && !special(lines[i], lines[i + 1])) body.push(lines[i++].trim());
+    out.push(h("p", {}, body.flatMap((x, j) => (j ? [breaks ? h("br") : " ", ...inline(x)] : inline(x)))));
+  }
+  return out;
+}
+function doc(text, lineBreaks = false) {
+  breaks = lineBreaks;
+  try { return h("div", { class: "doc" }, blocks(String(text || "").replace(/\r/g, "").replace(/\t/g, "    ").split("\n"))); } finally { breaks = false; }
+}
+
+// ---------- the local engine, spoken to as one JSON message per line ----------
+const ENGINE_DEFAULT = ""; // the folder with bridge.py; blank asks once and remembers the answer
+class Engine {
+  constructor(desktop, onEvent, onEnd) { this.d = desktop; this.onEvent = onEvent; this.onEnd = onEnd; this.wait = new Map(); this.n = 0; }
+  async start(folder, python) {
+    const win = (await this.d.os.platform()) === "win32", sep = win ? "\\" : "/";
+    const file = folder.replace(/[\\/]+$/, "") + sep + "bridge.py";
+    if (!(await this.d.fs.exists(file))) throw new Error(`bridge.py was not found in ${folder}. Choose the folder that holds the Areopagus engine.`);
+    const tries = python ? [[python]] : win
+      ? [["py", "-3"], ["python"]]
+      : [["/opt/homebrew/bin/python3"], ["/usr/local/bin/python3"], ["python3"]];
+    let last = "";
+    for (const [cmd, ...pre] of tries) {
+      if (/[\\/]/.test(cmd) && !(await this.d.fs.exists(cmd))) { last = `${cmd} was not found.`; continue; }
+      try { this.hello = await this.attempt(cmd, [...pre, "-I", "-B", "-X", "utf8", file], folder); this.sep = sep; return this.hello; }
+      catch (e) { last = e.message; }
+    }
+    throw new Error("Python could not start the engine. " + last);
+  }
+  attempt(cmd, args, cwd) {
+    return new Promise((ok, no) => {
+      let up = false, err = "";
+      const p = this.d.childProcess.spawn(cmd, args, { cwd });
+      const fail = why => {
+        if (this.p === p) this.p = null;
+        clearTimeout(timer);
+        for (const w of this.wait.values()) w.no(new Error("The engine stopped."));
+        this.wait.clear();
+        if (up) this.onEnd(why); else no(new Error((why + " " + err.trim().split("\n").slice(-2).join(" ")).trim()));
+        up = false;
+      };
+      const timer = setTimeout(() => { p.kill().catch(() => {}); fail("It did not answer in 25 seconds."); }, 25000);
+      let buf = "";
+      p.stdout.on("data", chunk => {
+        buf += chunk; let cut;
+        while ((cut = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, cut).trim(); buf = buf.slice(cut + 1);
+          if (!line) continue;
+          let m; try { m = JSON.parse(line); } catch { continue; }
+          if (m.event) { this.onEvent(m); continue; }
+          const w = this.wait.get(m.id); if (!w) continue;
+          this.wait.delete(m.id); m.ok ? w.ok(m.data) : w.no(new Error(m.error));
+        }
+      });
+      p.stderr.on("data", x => { err = (err + x).slice(-4000); });
+      p.on("error", e => fail(e.message));
+      p.on("exit", code => { if (this.p === p || !up) fail(`Python ended (code ${code}).`); });
+      this.p = p;
+      this.call("hello").then(d => { clearTimeout(timer); up = true; ok(d); }, () => {});
+    });
+  }
+  call(cmd, args = {}) {
+    if (!this.p) return Promise.reject(new Error("The engine is not running."));
+    const id = ++this.n;
+    const line = JSON.stringify({ ...args, id, cmd }).replace(/[\u007f-\uffff]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+    return new Promise((ok, no) => {
+      this.wait.set(id, { ok, no });
+      this.p.stdin.write(line + "\n").catch(e => { if (this.wait.delete(id)) no(e); });
+    });
+  }
+}
+
+// ---------- sample review shown outside the installed app ----------
+const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
+const SAMPLE = {
+  hello: {
+    recent: [], models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", claude_effort: "max", codex_effort: "xhigh" },
+    checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
+    choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]] },
+    efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"] },
+    templates: {
+      General: { criteria: "Correct, complete and specific to the brief. States assumptions. No invented facts, sources or data.", stages: "Result: Deliver the complete requested work." },
+      Brainstorm: { criteria: "Ideas are clearly different from each other. Each is concrete enough to act on.", stages: "Ideas: At least 15 distinct ideas from different directions.\nShortlist: Group the ideas, then pick the five strongest with the biggest risk and a cheap test for each." },
+      Content: { criteria: "Fits the stated audience, platform, length and voice. One clear main point.", stages: "Angles: Three or four different angles. Recommend one.\nDraft: The complete piece for the chosen angle.\nEdit (quick): Tighten it and list every fact to check." },
+      Paper: { criteria: "Clear contribution. Every claim supported by the supplied evidence.", stages: "Argument and outline: Research question, contribution and a section-by-section outline.\nFull draft: The complete paper.\nRevision (quick): Tighten it and list every citation to check." },
+    },
+    defaults: { title: "New project", brief: "", claude: "", codex: "", mode: "Peer", calls: 6, share: 50, editor: "auto", native: true, web: false, early: true, files: [], seed: "", template: "General", stages: "Result: Deliver the complete requested work.", criteria: "Correct, complete and specific to the brief. States assumptions. No invented facts, sources or data.", folder: false, checkpoints: "When they disagree or need me", wait: 0, budget: 60, quality: "Quality", claude_model: "", codex_model: "" },
+  },
+  ask: {
+    key: "s1.base", folder: "sample-1", title: "Stage 1 Outline: choose the base version", wait: 0, recommended: "codex2",
+    lead: "Recommended: Codex's second version. The blind reviews disagreed and it had the best combined ranking.",
+    options: [["claude", "Use Claude 1"], ["codex", "Use Codex 1"], ["claude2", "Use Claude 2"], ["codex2", "Use Codex 2"]],
+    summary: "Claude and Codex ranked different versions first in their blind reviews. The chosen version becomes the base; the best details of the others are merged in either way.\n\n| Version | Points | Must-fix |\n|---|---|---|\n| Codex 2 | 7 | 1 |\n| Claude 1 | 6 | 2 |\n| Claude 2 | 4 | 3 |\n| Codex 1 | 3 | 2 |\n\n## Review by Claude\n**Codex 2** opens with the reader's problem and gives each section one job. It never says who maintains the garden in winter.\n\n## Review by Codex\n**Claude 1** has the stronger budget section, but the watering plan assumes a pump the brief rules out.",
+  },
+  runs: {
+    "sample-1": {
+      peer: true, title: "Library roof garden proposal", status: "waiting", live: true, level: "Quality", done: 6, planned: 34, budget: 60, reason: "", created: T1, files: [],
+      stages: [{ title: "Outline" }, { title: "Full proposal" }, { title: "Requirements check", quick: true }], lead: ["claude", "codex", "claude"], owner: {}, current: null,
+      votes: [{ stage: 0, by: "claude", order: ["codex2", "claude", "claude2", "codex"] }, { stage: 0, by: "codex", order: ["claude", "codex2", "codex", "claude2"] }],
+      replies: [["s1.draft.claude", "claude", "independent draft"], ["s1.draft.codex", "codex", "independent draft"], ["s1.draft2.claude", "claude", "second independent draft"], ["s1.draft2.codex", "codex", "second independent draft"], ["s1.review.claude", "claude", "blind review of the versions"], ["s1.review.codex", "codex", "blind review of the versions"]]
+        .map(([key, name, l], i) => ({ key, name, file: key, label: "Stage 1 Outline: " + l, model: NAMES[name], tokens_out: 2100 + 340 * i })),
+    },
+    "sample-2": {
+      peer: true, title: "Names for the reading club", status: "complete", live: false, level: "Standard", done: 7, planned: 7, budget: 60, reason: "", created: "2026-12-20T16:40:00", files: ["Final.md"],
+      stages: [{ title: "Shortlist" }], lead: ["claude"], owner: { "s1.owner0": { choice: "continue", comment: "" } }, current: null,
+      votes: [{ stage: 0, by: "claude", order: ["claude", "codex"] }, { stage: 0, by: "codex", order: ["claude", "codex"] }],
+      replies: [["s1.draft.claude", "claude"], ["s1.draft.codex", "codex"], ["s1.review.claude", "claude"], ["s1.review.codex", "codex"], ["s1.merge", "claude"], ["s1.check", "codex"], ["s1.respond", "claude"]].map(([key, name]) => ({ key, name, file: key, label: key, model: NAMES[name], tokens_out: 900 })),
+    },
+  },
+  file: "## Shortlist\n\n1. **The Margin Notes.** People who write in books will feel at home.\n2. **Chapter and Worse.** Friendly, a little rude, easy to remember.\n3. **Second Shelf.** For the books everyone means to read.\n\nThe quickest test: put all three on the sign-up sheet and count the ticks.",
+};
+const sampleEngine = {
+  hello: SAMPLE.hello, sample: true,
+  async call(cmd, a = {}) {
+    const list = () => Object.entries(SAMPLE.runs).map(([folder, r]) => ({ folder, title: r.title, status: r.status, done: r.done, planned: r.planned, peer: true, created: r.created, live: r.live }));
+    if (cmd === "open") return { root: ROOT, name: ROOT, runs: list(), profiles: [] };
+    if (cmd === "runs") return list();
+    if (cmd === "run") return { ...SAMPLE.runs[a.folder], folder: a.folder };
+    if (cmd === "file") return a.name === "Final.md" ? SAMPLE.file : "The sample does not include this reply.";
+    if (cmd === "models" && !a.save) return SAMPLE.hello.models;
+    if (cmd === "estimate") {
+      const st = a.config.stages.split("\n").filter(x => x.trim()), q = a.config.quality === "Quality"; let lo = 0, hi = 0;
+      for (const x of st) { const k = /\(quick\)/i.test(x.split(":")[0]); lo += k ? (q ? 4 : 2) : q ? 10 : 6; hi += k ? (q ? 6 : 3) : q ? 16 : 7; }
+      return { lo, hi, stages: st.map(x => ({ title: x.split(":")[0] })) };
+    }
+    throw new Error("This is a sample. Real reviews run in the installed app.");
+  },
+};
+
+// ---------- state ----------
+let desktop = null, engine = null;
+const S = { view: "", root: "", name: "", runs: [], profiles: [], run: null, stage: 0, pinned: false, tab: "", reply: "", ask: null, waiting: [], busy: false, lines: {}, config: null };
+const call = (cmd, args) => engine.call(cmd, args);
+const sameRun = f => S.run && S.run.folder === f;
+const asks = f => S.ask && S.ask.folder === f;
+
+function show(view) {
+  S.view = view;
+  for (const v of ["run", "compose", "gate"]) $(v).hidden = v !== view;
+  $("side").hidden = false;
+  renderRuns();
+}
+
+// ---------- side bar ----------
+function statusWord(r) {
+  if (asks(r.folder)) return "needs your vote";
+  if (r.live) return `working, ${r.done} of about ${r.planned}`;
+  if (r.queued || S.waiting.includes(r.folder)) return "in the queue";
+  if (r.status === "complete") return "complete";
+  if (r.status === "waiting") return "paused for your vote";
+  if (r.status === "ready") return "not started";
+  return `stopped, ${r.done} of about ${r.planned}`;
+}
+function renderRuns() {
+  const p = $("project");
+  p.children[0].textContent = S.name || "Choose a project folder"; p.children[1].textContent = S.root ? `\u200e${S.root}\u200e` : ""; p.title = S.root;
+  $("runs").replaceChildren(...(S.runs.length ? S.runs.map(r => h("button", { "aria-current": S.view === "run" && sameRun(r.folder) ? "true" : null, onclick: guard(() => openRun(r.folder)) },
+    h("i", { class: asks(r.folder) ? "asks" : r.live ? "live" : r.status === "complete" ? "complete" : "" }), h("b", { text: r.title }), h("small", { text: `${when(r.created)}${r.created ? " · " : ""}${statusWord(r)}` }))) : [h("p", { class: "soft small", style: "padding:6px", text: S.root ? "No reviews in this project yet." : "Choose a folder to see its reviews." })]));
+}
+async function refreshRuns() { if (S.root) S.runs = await call("runs", { root: S.root }); renderRuns(); }
+async function openProject(root) {
+  const d = await call("open", { root });
+  Object.assign(S, { root: d.root, name: d.name, runs: d.runs, profiles: d.profiles });
+  if (!engine.sample) store.set("root", d.root);
+  renderRuns(); renderProfiles();
+}
+async function chooseProject() {
+  if (engine.sample) return toast("This is a sample. Choose your own folders in the installed app.");
+  const input = h("input", { id: "d-root", placeholder: "or paste a folder path", value: "" });
+  const go = guard(async path => { if (!path) return; await openProject(path); $("dlg").close(); await loadConfig(freshConfig()); show("compose"); });
+  dialog("Choose a project folder", [
+    h("p", { class: "soft", text: "Files are shared only from inside this folder. Reviews are saved in its Team_Reviews folder." }),
+    engine.hello.recent.length ? h("div", { class: "chips" }, engine.hello.recent.slice(0, 8).map(r => h("button", { type: "button", title: r, text: r.split(/[\\/]/).pop(), onclick: () => go(r) }))) : null,
+    h("label", {}, h("b", { text: "Folder" }), input),
+  ], [
+    h("button", { type: "button", text: "Browse", onclick: guard(async () => { const [x] = await call("pick", { kind: "folder", start: S.root }); if (x) go(x); }) }),
+    h("button", { type: "submit", class: "go", text: "Open" }),
+  ], () => go(input.value.trim()));
+}
+
+// ---------- dialogs ----------
+function dialog(title, body, buttons, submit) {
+  const d = $("dlg");
+  d.replaceChildren(h("form", { onsubmit: e => { e.preventDefault(); if (submit) submit(); } }, h("h2", { text: title }), body, h("div", { class: "row end" }, h("button", { type: "button", text: "Cancel", onclick: () => d.close() }), buttons)));
+  if (!d.open) d.showModal();
+}
+function modelField(agent, value, blank, id) {
+  const list = engine.hello.choices[agent], known = !value || list.some(x => x[1] === value);
+  const text = h("input", { id: id + "-other", "aria-label": `Other ${NAMES[agent]} model name`, placeholder: "model name", value: known ? "" : value, style: "margin-top:8px" });
+  const sel = h("select", { id }, h("option", { value: "", text: blank }), list.map(([n, v]) => h("option", { value: v, text: n })), h("option", { value: "*", text: "Other model" }));
+  sel.value = known ? value : "*"; text.hidden = known;
+  sel.addEventListener("change", () => { text.hidden = sel.value !== "*"; if (!text.hidden) text.focus(); });
+  return { node: h("div", {}, h("label", {}, h("b", { text: NAMES[agent] + " model" }), sel), text), get: () => (sel.value === "*" ? text.value.trim() : sel.value) };
+}
+const modelName = (a, v) => (engine.hello.choices[a].find(x => x[1] === v) || [v || "client default"])[0];
+const modelsLine = m => ["claude", "codex"].map(a => `${NAMES[a]}: ${modelName(a, m[a])}${m[a + "_effort"] ? `, ${m[a + "_effort"]} effort` : ""}`).join(". ") + ".";
+async function modelsDialog() {
+  const m = await call("models"), f = {};
+  const part = a => {
+    f[a] = modelField(a, m[a], "Client default", "m-" + a);
+    f[a + "_effort"] = h("select", { id: "m-" + a + "-effort" }, engine.hello.efforts[a + "_effort"].map(x => h("option", { value: x, text: x || "Client default" }))); f[a + "_effort"].value = m[a + "_effort"];
+    return h("div", { class: "two" }, f[a].node, h("label", {}, h("b", { text: "Effort" }), f[a + "_effort"]));
+  };
+  dialog("Models for every review", [h("p", { class: "soft", text: "Higher effort thinks longer and usually gives better results. A project can choose its own models on its setup page." }), part("claude"), part("codex")],
+    h("button", { type: "submit", class: "go", text: "Save" }), guard(async () => {
+      engine.hello.models = await call("models", { save: { claude: f.claude.get(), codex: f.codex.get(), claude_effort: f.claude_effort.value, codex_effort: f.codex_effort.value } });
+      $("dlg").close(); renderModels(); toast("Models saved.");
+    }));
+}
+async function accounts() {
+  if (engine.sample) return toast("The installed app checks both sign-ins and versions here.");
+  toast("Checking both sign-ins. Nothing is sent to a model.");
+  const lines = await call("accounts", {});
+  $("toast").hidden = true;
+  dialog("Both accounts are ready", [h("ul", {}, lines.map(x => h("li", { text: x.replace(/\s*•\s*/g, ", ") }))), h("p", { class: "soft", text: "This checks sign-in, version and options on this computer. No model was asked anything." })], null);
+}
+function previewDialog(d, title, go, label) {
+  const more = d.need_more ? h("input", { id: "d-more", type: "number", min: 1, max: 100, value: 10 }) : null;
+  dialog(title, [
+    h("p", { text: `${d.level} level, about ${d.lo} to ${d.hi} requests${d.done ? `, ${d.done} already made` : ""}. Stops at ${d.budget}. ${modelsLine(d.models)}` }),
+    more ? h("label", {}, h("b", { text: "The budget is used up. How many more requests may it use?" }), more) : null,
+    h("ul", { class: "small" }, d.warnings.map(w => h("li", { text: w }))),
+    h("pre", { tabindex: 0, "aria-label": "Everything that will be sent", text: d.content }),
+  ], h("button", { type: "submit", class: "go", text: label }), guard(async () => {
+    const r = await go(more ? Number(more.value) || 0 : 0);
+    $("dlg").close(); await refreshRuns(); await openRun(r.folder); if (r.queued) toast("Added to the queue.");
+  }));
+}
+
+// ---------- set up a review ----------
+const TEXTS = ["title", "brief", "criteria", "stages", "claude", "codex"], PICK = ["checkpoints", "editor"], NUM = ["wait", "budget"], TICK = ["folder", "web"];
+let modelInputs = {}, estimateTimer;
+const freshConfig = () => ({ ...structuredClone(engine.hello.defaults), title: S.name || "New project" });
+function renderModels() {
+  modelInputs = {}; const m = engine.hello.models;
+  $("f-models").replaceChildren(...["claude", "codex"].map(a => (modelInputs[a] = modelField(a, S.config?.[a + "_model"] || "", `Default (${modelName(a, m[a])})`, "f-model-" + a)).node));
+}
+function renderProfiles() {
+  const p = $("f-profiles"); p.hidden = !S.profiles.length;
+  p.replaceChildren(h("option", { value: "", text: "Open a setup" }), ...S.profiles.map(x => h("option", { value: x, text: x.replace(/\.json$/, "") })));
+}
+function chips(box, items, value, pick) { box.replaceChildren(...items.map(x => h("button", { type: "button", "aria-pressed": String(x === value()), text: x, onclick: () => { pick(x); } }))); }
+function renderFiles() {
+  $("files").replaceChildren(...S.config.files.map(f => h("li", {}, h("span", { text: f }), h("button", { class: "bare", "aria-label": "Remove " + f, text: "Remove", onclick: () => { S.config.files = S.config.files.filter(x => x !== f); renderFiles(); changed(); } }))));
+}
+function renderChips() {
+  const t = engine.hello.templates;
+  chips($("f-templates"), Object.keys(t), () => S.config.template, x => {
+    const old = $("f-stages").value.trim(), known = Object.values(t).some(y => y.stages === old);
+    const use = () => { S.config.template = x; $("f-stages").value = t[x].stages; $("f-criteria").value = t[x].criteria; renderChips(); changed(); };
+    if (!old || known) use();
+    else dialog(`Use the ${x} template?`, h("p", { text: "It replaces the stages and criteria you wrote." }), h("button", { type: "submit", class: "go", text: "Replace them" }), () => { $("dlg").close(); use(); });
+  });
+  chips($("f-level"), engine.hello.levels, () => S.config.quality, x => { S.config.quality = x; renderChips(); changed(); });
+}
+async function loadConfig(c) {
+  S.config = { ...engine.hello.defaults, ...c };
+  $("f-checkpoints").replaceChildren(...engine.hello.checkpoints.map(x => h("option", { value: x, text: x === "Off" ? "Never, use the recommended options" : x })));
+  for (const k of [...TEXTS, ...PICK, ...NUM]) $("f-" + k).value = S.config[k];
+  for (const k of TICK) $("f-" + k).checked = S.config[k];
+  renderModels(); renderChips(); renderFiles(); renderProfiles(); changed();
+}
+function readConfig() {
+  const c = { ...S.config };
+  for (const k of [...TEXTS, ...PICK]) c[k] = $("f-" + k).value;
+  for (const k of NUM) c[k] = Math.round(Number($("f-" + k).value)) || 0;
+  for (const k of TICK) c[k] = $("f-" + k).checked;
+  for (const a of ["claude", "codex"]) c[a + "_model"] = modelInputs[a].get();
+  return (S.config = c);
+}
+function changed() {
+  if (!S.config) return;
+  const c = readConfig();
+  if (!engine.sample) store.set("draft", JSON.stringify({ root: S.root, config: c }));
+  clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(async () => {
+    const e = $("f-estimate");
+    try { const d = await call("estimate", { config: c }); e.className = "small"; e.textContent = `${d.stages.map(x => x.title).join(", then ")}. About ${d.lo} to ${d.hi} requests. Nothing is sent until you confirm the preview.`; }
+    catch (x) { e.className = "small bad"; e.textContent = x.message; }
+  }, 220);
+}
+async function addFiles(paths) {
+  if (!S.root) throw new Error("Choose a project folder first.");
+  const d = await call("add_files", { root: S.root, files: paths });
+  for (const f of d.files) if (!S.config.files.includes(f.file)) S.config.files.push(f.file);
+  renderFiles(); changed(); if (d.errors.length) toast(d.errors.join(". "));
+}
+async function previewStart() {
+  if (!S.root) return chooseProject();
+  const config = readConfig(), root = S.root, d = await call("preview", { root, config });
+  previewDialog(d, "Check what will be sent", () => call("start", { root, config, token: d.token }), d.busy ? "Add to the queue" : "Start the review");
+}
+
+// ---------- a review ----------
+const VERB = { draft: "is writing a draft", review: "is judging the versions blind", merge: "is merging the strongest version", check: "is checking the merged final", respond: "is answering objections", final: "is finishing the stage", revise: "is revising with your comments", audit: "is auditing the final", fix: "is correcting the final" };
+const stageOf = key => (parseInt(key.slice(1)) || 1) - 1;
+function currentStage(r) {
+  if (!r.peer) return 0;
+  const key = (S.ask && asks(r.folder) && S.ask.key) || r.current?.key || r.replies.at(-1)?.key;
+  return key ? Math.min(stageOf(key), r.stages.length - 1) : 0;
+}
+async function openRun(folder, keep) {
+  const r = await call("run", { folder });
+  if (!keep) { S.tab = ""; S.reply = ""; S.pinned = false; }
+  S.run = r;
+  if (!S.pinned) S.stage = currentStage(r);
+  show("run"); renderRun();
+}
+function stations(r, k) {
+  const st = r.stages[k], q = r.level === "Quality", p = `s${k + 1}.`, have = Object.fromEntries(r.replies.map(x => [x.key, x])), lead = r.lead[k];
+  const peb = (key, name, o = {}) => { const x = have[p + key], now = r.live && r.current?.key === p + key; return { key: p + key, name: x?.name || (now && r.current.name) || name, reply: x, now, ...o }; };
+  const seen = key => have[p + key] || r.current?.key === p + key;
+  const vote = key => ({ key: p + key, name: "you", reply: r.owner[p + key], now: asks(r.folder) && S.ask.key === p + key });
+  const votes = keys => keys.map(vote).filter(v => v.reply || v.now);
+  const out = [];
+  if (st.quick) {
+    out.push(["Draft", [peb("draft." + lead, lead)]], ["Review", [peb("review." + other(lead), other(lead))]]);
+    if (seen("final." + lead)) out.push(["Final", [peb("final." + lead, lead)]]);
+  } else {
+    out.push(["Drafts", [peb("draft.claude", "claude"), peb("draft.codex", "codex"), ...(q ? [peb("draft2.claude", "claude", { two: true }), peb("draft2.codex", "codex", { two: true })] : [])]]);
+    out.push(["Votes", [peb("review.claude", "claude"), peb("review.codex", "codex"), ...votes(["base"])]]);
+    out.push(["Merge", [peb("merge")]]);
+    const checks = [peb("check")];
+    for (const n of ["", "2", "3"]) { if (n && seen("check" + n)) checks.push(peb("check" + n)); if (seen("respond" + n)) checks.push(peb("respond" + n)); }
+    out.push(["Check", checks]);
+  }
+  if (q) out.push(["Audit", [peb("audit.claude", "claude"), peb("audit.codex", "codex"), ...(seen("fix") ? [peb("fix")] : [])]]);
+  const end = [];
+  for (let m = 0; m < 5; m++) { end.push(...votes(["owner" + m])); if (seen("revise" + (m + 1))) end.push(peb("revise" + (m + 1))); }
+  const reached = r.files.includes(`Stage_${k + 1}_Result.md`) || (r.status === "complete" && k < (r.ended_after || r.stages.length));
+  out.push(["Result", end, reached]);
+  return out;
+}
+function drawHill() {
+  const svg = $("hill"), w = svg.clientWidth; if (!w || !S.run) return;
+  const H = 270, small = w < 620;
+  svg.setAttribute("viewBox", `0 0 ${w} ${H}`);
+  const kids = [];
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < w / 16; i++) kids.push(s("circle", { cx: rnd() * w, cy: rnd() * 150, r: rnd() * 1.1 + .4, fill: "#f3ebdd", opacity: (.25 + rnd() * .5).toFixed(2) }));
+  kids.push(s("path", { d: `M0 ${H}V190C${w * .16} 120 ${w * .3} 205 ${w * .46} 160S${w * .8} 130 ${w} 185V${H}Z`, fill: "#15273f" }));
+  const y = x => { const t = Math.min(1, Math.max(0, x / (w * .9))), e = t * t * (3 - 2 * t); return 222 - 104 * e; };
+  let d = `M0 ${H}V${y(0)}`; for (let x = 0; x <= w; x += 12) d += `L${x} ${(y(x) + (x > w * .9 ? (x - w * .9) ** 1.35 / 12 : 0)).toFixed(1)}`;
+  kids.push(s("path", { d: d + `L${w} ${H}Z`, fill: "#1b2f4c" }));
+  const list = S.run.peer ? stations(S.run, S.stage) : [["Turns", S.run.replies.map(r => ({ key: r.key, name: r.name, reply: r }))], ["Result", [], S.run.status === "complete"]];
+  const pad = small ? 34 : 70, step = (w * .9 - pad) / (list.length - 1), R = small ? 9 : 11;
+  list.forEach(([name, pebs, reached], i) => {
+    const x = pad + i * step, top = y(x), last = i === list.length - 1, base = last ? top - 44 : top;
+    if (last) { // the court on the summit, lit when the stage has a result
+      const c = reached ? "#e7d3a4" : "#50627d", u = small ? .8 : 1;
+      kids.push(s("g", { fill: c, transform: `translate(${x} ${top + 3}) scale(${u})` }, s("path", { d: "M-29-33 0-46 29-33v4h-58Z" }), [-24, -9, 5, 19].map(q => s("rect", { x: q, y: -28, width: 5, height: 24 })), s("rect", { x: -31, y: -4, width: 62, height: 5 })));
+    }
+    pebs.forEach((b, j) => {
+      const cols = Math.min(2, pebs.length), full = Math.floor(j / 2) < Math.floor(pebs.length / 2) || pebs.length === 1;
+      const px = x + (cols === 2 && full ? (j % 2 ? 1 : -1) * (R + 2) : 0), py = base - R - 5 - Math.floor(j / 2) * (2 * R + 5);
+      const col = b.name === "you" ? "var(--gold)" : b.name ? `var(--${b.name})` : "#8fa1ba", done = !!b.reply;
+      const what = b.name === "you" ? "Your vote" : b.name ? NAMES[b.name] : "Next";
+      const open = done && b.reply.file ? () => { S.tab = "replies"; S.reply = b.reply.file; renderSheet(); $("tabs").scrollIntoView({ block: "start" }); } : null;
+      kids.push(s("g", { class: open ? "peb" : null, role: open ? "button" : "img", tabindex: open ? 0 : null, "aria-label": `${name}, ${what}, ${done ? "done" : b.now ? "in progress" : "not yet"}`, onclick: open, onkeydown: open && (e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }) },
+        s("circle", { class: "rim" + (b.now ? " now" : ""), cx: px, cy: py, r: R, fill: done || b.now ? col : "#14263f", stroke: done || b.now ? "#0b1728" : col, "stroke-width": 1.5, "stroke-dasharray": done || b.now ? null : "3 3" }),
+        b.two ? s("circle", { cx: px, cy: py, r: R / 2.6, fill: done ? "#0f1e33" : "none", stroke: done ? "none" : col }) : null));
+    });
+    const lit = reached || pebs.some(b => b.reply || b.now);
+    kids.push(s("text", { x, y: top + (last ? 26 : 24), "text-anchor": "middle", class: lit ? null : "pend", text: name }));
+  });
+  svg.replaceChildren(...kids);
+}
+function stateOf(r) {
+  const again = text => h("button", { class: "go", text, onclick: guard(() => resume(r.folder)) });
+  const stop = h("button", { text: "Stop", onclick: guard(async () => { await call("stop"); $("s-title").textContent = "Stopping"; $("s-sub").textContent = "Finished replies are kept."; }) });
+  if (asks(r.folder)) return ["Your vote is needed", "The council waits below.", [stop]];
+  if (r.live && r.current) return [`${NAMES[r.current.name]} ${VERB[r.current.key.split(".")[1].replace(/\d+$/, "")] || "is working"}`, "elapsed", [stop]];
+  if (r.live) return ["Preparing the next request", "Keep this window open while it runs.", [stop]];
+  if (S.waiting.includes(r.folder) || r.queued) return ["In the queue", S.busy ? "It starts when the review before it ends." : "The queue is paused.", [S.busy ? null : h("button", { class: "go", text: "Run the queue", onclick: guard(() => call("queue", { run: true })) }), h("button", { text: "Remove", onclick: guard(async () => { await call("queue", { remove: r.folder }); }) })]];
+  if (r.status === "complete") return ["Complete", r.finished ? `Finished ${when(r.finished)}.` : "One agreed final.", [h("button", { class: "go", text: "Follow up", onclick: guard(() => followUp(r.folder)) })]];
+  if (!r.peer) return ["Stopped", "This review uses the older turn modes. Resume it in the desktop window.", []];
+  if (r.status === "waiting") return ["Paused for your vote", r.reason, [again("Open the question")]];
+  if (r.status === "ready") return ["Not started", "Nothing has been sent.", [again("Start")]];
+  return ["Stopped", r.reason || "It was interrupted. Finished replies are saved, and nothing is asked twice.", [again("Resume")]];
+}
+async function resume(folder) {
+  const d = await call("resume_preview", { folder });
+  previewDialog(d, d.done ? "Check before it continues" : "Check what will be sent", more => call("resume", { folder, token: d.token, more }), d.busy ? "Add to the queue" : "Continue");
+}
+async function followUp(folder) {
+  const d = await call("followup", { folder }); if (d.root !== S.root) await openProject(d.root);
+  await loadConfig(d.config); show("compose"); $("f-brief").focus(); toast("The earlier sources and final are attached. Write the follow-up task.");
+}
+let started = 0;
+function tick() {
+  if (!started || S.view !== "run") return;
+  const t = Math.max(0, Math.round((Date.now() - started) / 1000)), m = Math.floor(t / 60);
+  $("s-sub").textContent = `${m ? m + " min " : ""}${t % 60} s on this request. Long, careful answers can take many minutes.`;
+}
+setInterval(tick, 1000);
+function renderRun() {
+  const r = S.run;
+  $("r-title").textContent = r.title;
+  $("r-meta").textContent = [r.peer ? r.level + " level" : "Turn mode", `${r.done} of about ${r.planned} requests`, r.budget ? `budget ${r.budget}` : ""].filter(Boolean).join(", ");
+  $("stages").hidden = !r.peer || r.stages.length < 2;
+  $("stages").replaceChildren(...r.stages.map((x, k) => h("button", { "aria-pressed": String(k === S.stage), text: `${k + 1}. ${x.title}`, onclick: () => { S.stage = k; S.pinned = true; renderRun(); } })));
+  const votes = r.votes.filter(v => v.stage === S.stage && v.order.length);
+  $("votes").textContent = votes.map(v => `${NAMES[v.by]} ranked ${v.order.map(versionName).join(", ")}`).join(".  ") + (votes.length ? "." : "");
+  drawHill();
+  const [title, sub, actions] = stateOf(r);
+  $("s-title").textContent = title; started = sub === "elapsed" ? Date.parse(r.current.started) : 0;
+  $("s-sub").textContent = sub === "elapsed" ? "" : sub; tick();
+  $("meter").firstChild.style.width = `${Math.min(100, (100 * r.done) / Math.max(1, r.planned))}%`;
+  $("s-actions").replaceChildren(...actions.filter(Boolean), ...(engine.sample ? [] : [h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder(r.folder + engine.sep + (r.files[0] || "status.json"))) })]));
+  renderBallot(); renderSheet();
+}
+function renderBallot() {
+  const b = $("ballot"), a = S.ask && sameRun(S.ask.folder) ? S.ask : null;
+  if (!a) { b.hidden = true; b.dataset.key = ""; b.replaceChildren(); return; }
+  if (b.dataset.key === a.folder + a.key) return; // keep what the person is writing
+  b.dataset.key = a.folder + a.key; b.hidden = false;
+  const note = h("textarea", { id: "b-note", rows: 3 });
+  const answer = guard(async choice => {
+    if (choice === "revise" && !note.value.trim()) { note.focus(); return toast("Write what should change first."); }
+    await call("answer", { key: a.key, choice, comment: note.value });
+  });
+  b.replaceChildren(h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), doc(a.summary.replace(/^# .*\n/, ""), true),
+    h("label", {}, h("b", { text: "Your comments or answers to their questions (needed only for a revision)" }), note),
+    h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
+    a.until ? h("p", { class: "small", style: "margin-top:12px", text: `Without an answer by ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, the recommended option is used.` }) : null);
+}
+const DOCS = { "Final.md": "Result", "Recommendation.md": "Result", "All_Stages.md": "All stages", "Decisions.md": "How it was decided", "Open_Questions.md": "Open questions" };
+let sheetTurn = 0;
+async function renderSheet() {
+  const r = S.run, mine = ++sheetTurn;
+  const files = r.files.filter(f => DOCS[f] || !r.files.includes("All_Stages.md")).filter(f => DOCS[f] || !(r.files.includes("Final.md") && r.stages.length === 1));
+  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ["replies", `Replies (${r.replies.length})`], ["log", "Activity"]];
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = files.length && !r.live ? files[0] : r.live && !engine.sample ? "log" : "replies";
+  $("tabs").replaceChildren(...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
+  const box = $("sheet"), reader = async (name, back) => {
+    if (box.dataset.name === r.folder + name && box.childElementCount) return;
+    const text = await call("file", { folder: r.folder, name }); if (mine !== sheetTurn) return;
+    box.dataset.name = r.folder + name;
+    box.replaceChildren(h("div", { class: "row bar" }, back ? h("button", { text: "All replies", onclick: () => { S.reply = ""; renderSheet(); } }) : null, h("button", { text: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied as Markdown."); }) })), doc(text));
+  };
+  try {
+    if (S.tab === "replies" && S.reply) return await reader(S.reply, true);
+    if (S.tab !== "replies" && S.tab !== "log") return await reader(S.tab);
+  } catch (e) { box.dataset.name = ""; return box.replaceChildren(h("p", { class: "bad", text: e.message })); }
+  box.dataset.name = "";
+  if (S.tab === "log") return box.replaceChildren(h("div", { id: "log", text: (S.lines[r.folder] || []).join("\n") || "Messages of a running review appear here. This list is not kept after you close the app." }));
+  box.replaceChildren(r.replies.length ? h("div", { id: "replies" }, r.replies.map(x => h("button", { onclick: () => { S.reply = x.file; renderSheet(); } }, h("i", { style: `background:var(--${x.name})` }), h("span", { text: `${NAMES[x.name]}, ${x.label.replace(/^Stage \d+ [^:]*: /, m => (r.stages.length > 1 ? m : ""))}` }), h("small", { text: x.tokens_out ? `${x.tokens_out.toLocaleString()} tokens` : "" })))) : h("p", { class: "soft", text: "No replies yet." }));
+}
+
+// ---------- events from the engine ----------
+let refreshTimer;
+function refreshSoon(folder) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(guard(async () => { await refreshRuns(); if (S.view === "run" && S.run) { const f = S.run.folder; if (!folder || sameRun(folder)) { const r = await call("run", { folder: f }); if (sameRun(f)) { S.run = r; if (!S.pinned) S.stage = currentStage(r); renderRun(); } } } }), 160);
+}
+function notify(body) { if (desktop?.notification && !document.hasFocus()) desktop.notification.show({ body: body.slice(0, 300) }).catch(() => {}); }
+function onEvent(m) {
+  const title = f => S.runs.find(r => r.folder === f)?.title || "A review";
+  if (m.event === "line") { (S.lines[m.folder] ||= []).push(`${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}  ${m.text.replace(/\s*•\s*/g, ", ")}`); if (S.tab === "log" && sameRun(m.folder) && $("log")) $("log").textContent = S.lines[m.folder].join("\n"); refreshSoon(m.folder); }
+  else if (m.event === "ask") { S.ask = m; S.pinned = false; notify(`${m.title}. Your vote is needed.`); if (S.view !== "run" || !sameRun(m.folder)) toast(`${title(m.folder)} needs your vote. Open it from the list.`); refreshSoon(m.folder); }
+  else if (m.event === "closed") { S.ask = null; renderBallot(); refreshSoon(m.folder); }
+  else if (m.event === "started") { S.busy = true; refreshSoon(m.folder); }
+  else if (m.event === "queue") { S.waiting = m.waiting; S.busy = m.busy; refreshSoon(); }
+  else if (m.event === "done") {
+    if (sameRun(m.folder)) { S.tab = ""; S.reply = ""; }
+    if (m.error) (S.lines[m.folder] ||= []).push(m.error);
+    if (!m.waiting) notify(m.error ? `${title(m.folder)} stopped. ${m.error}` : `${title(m.folder)} is complete.`);
+    refreshSoon();
+  }
+}
+
+// ---------- start ----------
+function gate(title, body, buttons) { $("gate").replaceChildren(h("h1", { class: "title", text: title }), ...body, h("div", { class: "row" }, buttons)); show("gate"); }
+async function connect(state = {}) {
+  const folder = store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
+  if (!folder) return engineSettings("");
+  gate("Waking the council", [h("p", { class: "soft", text: "Starting the engine on this computer." })], []);
+  engine = new Engine(desktop, onEvent, why => { engine.p = null; S.ask = null; gate("The engine stopped", [h("p", { text: why }), h("p", { class: "soft", text: "Finished replies are saved. A stopped review can be resumed from the list." })], h("button", { class: "go", text: "Start it again", onclick: () => connect() })); });
+  try { await engine.start(folder, python); }
+  catch (e) { return engineSettings(e.message); }
+  let draft = null; try { draft = JSON.parse(store.get("draft") || "null"); } catch { /* start fresh */ }
+  const root = state.root || store.get("root") || engine.hello.recent[0] || "";
+  if (root) try { await openProject(root); } catch (e) { toast(e.message); }
+  await loadConfig(draft && draft.root === S.root ? draft.config : freshConfig());
+  const first = S.runs.find(r => r.folder === state.folder) || S.runs.find(r => r.status === "waiting");
+  if (first && (state.view === "run" || !state.view)) await openRun(first.folder); else show("compose");
+}
+function engineSettings(problem) {
+  const f = h("input", { id: "g-engine", value: store.get("engine") || ENGINE_DEFAULT }), p = h("input", { id: "g-python", value: store.get("python"), placeholder: "found automatically" });
+  gate("Where is the engine?", [problem ? h("p", { class: "bad", text: problem }) : null, h("label", {}, h("b", { text: "Areopagus folder (the one you downloaded, with bridge.py in it)" }), f), h("label", {}, h("b", { text: "Python program" }), p)],
+    [h("button", { class: "go", text: "Connect", onclick: () => { store.set("engine", f.value.trim()); store.set("python", p.value.trim()); if (engine?.p) { const old = engine.p; engine.p = null; engine.onEnd = () => {}; old.kill().catch(() => {}); } connect(); } }), engine?.p ? h("button", { text: "Cancel", onclick: () => show("compose") }) : null]);
+}
+function drawIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  const sky = g.createLinearGradient(0, 0, 0, 256); sky.addColorStop(0, "#0b1728"); sky.addColorStop(1, "#1a3152"); g.fillStyle = sky; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = "#2a456b"; g.beginPath(); g.moveTo(0, 256); g.lineTo(0, 226); g.bezierCurveTo(60, 214, 74, 150, 128, 150); g.bezierCurveTo(182, 150, 196, 214, 256, 226); g.lineTo(256, 256); g.fill();
+  g.fillStyle = "#ead9b0"; g.beginPath(); g.moveTo(62, 108); g.lineTo(128, 76); g.lineTo(194, 108); g.lineTo(194, 118); g.lineTo(62, 118); g.fill();
+  for (const x of [72, 104, 138, 170]) g.fillRect(x, 122, 14, 44); g.fillRect(58, 168, 140, 12);
+  for (const [x, y, r, col] of [[128, 40, 21, "#e0b655"], [84, 214, 13, "#e58658"], [172, 214, 13, "#55bfa6"]]) { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+  return c.toDataURL("image/png");
+}
+function startSample() {
+  engine = sampleEngine; S.ask = SAMPLE.ask; S.busy = true;
+  return openProject(ROOT).then(() => loadConfig(freshConfig())).then(() => openRun("sample-1"));
+}
+async function sampleNotice() {
+  const box = $("notice"), line = text => h("span", { class: "grow", text });
+  box.replaceChildren(line("Sample review. Real reviews run in the installed app, which you add from the Claude desktop app.")); box.hidden = false;
+  const inst = desktop?.install; if (!inst) return;
+  const offer = state => {
+    if (state === "opened" || state === "cancelled") return;
+    const open = state === "installed" && inst.open;
+    if (!open && state !== "available") return;
+    box.replaceChildren(line("Sample review. Install the app to run real ones on this computer."), h("button", { class: "go", id: "install", text: open ? "Open the app" : "Install as app", onclick: () => inst[open ? "open" : "request"]().then(offer, e => toast(e.message)) }));
+  };
+  offer(await inst.state());
+}
+async function boot(state = {}) {
+  const asked = window.claude?.use ? window.claude.use("desktop").then(d => { desktop = d; }) : Promise.resolve();
+  await Promise.race([asked, new Promise(r => setTimeout(r, 1500))]);
+  if (!desktop?.fs) { await startSample(); await sampleNotice(); await asked; }
+  if (!desktop?.fs) return sampleNotice();
+  // Installed: replace the sample with the real engine.
+  desktop.app.dock.setIcon(drawIcon()).catch(() => {});
+  desktop.window.setOptions({ width: 1240, height: 860, minWidth: 720, minHeight: 560, backgroundColor: "#0f1e33" }).catch(() => {});
+  $("notice").hidden = true; Object.assign(S, { ask: null, busy: false, run: null, runs: [], root: "", name: "", profiles: [], tab: "", reply: "" });
+  const allow = guard(async () => { const p = await desktop.permissions.request(["full-access", "notifications"]); if (p["full-access"] === "granted") connect(state); else ask(p["full-access"]); });
+  const ask = st => gate("Let Areopagus work on this computer", [
+    h("p", { text: "The app starts the review engine in your Areopagus folder, which runs Claude Code and Codex on your own sign-ins. Claude calls this full access." }),
+    h("ul", {}, ["It reads the files you add and saves reviews in the project's Team_Reviews folder.", "Before every review you see exactly what will be sent.", "Claude asks again after each update of this app."].map(x => h("li", { text: x }))),
+    st === "denied" ? h("p", { class: "bad", text: "Full access is off for this app." }) : st === "unavailable" ? h("p", { class: "bad", text: "Full access is not available in this window yet. Check that you are signed in to the Claude desktop app, then try again." }) : null,
+  ], [st === "denied" ? h("button", { class: "go", text: "Open permissions", onclick: guard(async () => { await desktop.permissions.manage(); boot2(); }) }) : h("button", { class: "go", text: "Allow and start", onclick: allow })]);
+  const boot2 = async () => { const st = await desktop.permissions.state("full-access"); if (st === "granted") connect(state); else ask(st); };
+  engine = { hello: SAMPLE.hello, call: () => Promise.reject(new Error("Allow access first.")) }; renderRuns();
+  await boot2();
+}
+
+{
+  $("project").onclick = guard(chooseProject);
+  $("new").onclick = guard(async () => { if (!S.config) return; 
+    const clear = async () => { await loadConfig(freshConfig()); show("compose"); };
+    if (S.view !== "compose") return show("compose");
+    if (!readConfig().brief.trim()) return clear();
+    dialog("Start with an empty form?", h("p", { text: "The task on this page has not been saved as a setup." }), h("button", { type: "submit", class: "go", text: "Clear the form" }), guard(async () => { $("dlg").close(); await clear(); }));
+  });
+  $("t-models").onclick = guard(modelsDialog); $("t-accounts").onclick = guard(accounts);
+  $("t-engine").onclick = () => (engine?.sample ? toast("The installed app shows where its engine runs here.") : S.busy ? toast("Stop the running review first.") : engineSettings(""));
+  $("f-go").onclick = guard(previewStart);
+  $("f-add").onclick = guard(async () => { if (!S.root) throw new Error("Choose a project folder first."); const got = await call("pick", { kind: "files", start: S.root }); if (got.length) await addFiles(got); });
+  $("f-path").onkeydown = guard(async e => { if (e.key !== "Enter") return; e.preventDefault(); const v = e.target.value.trim().replace(/^"|"$/g, ""); if (v) { await addFiles([v]); e.target.value = ""; } });
+  $("f-save").onclick = guard(async () => { if (!S.root) throw new Error("Choose a project folder first."); const n = await call("save_profile", { root: S.root, config: readConfig() }); if (!S.profiles.includes(n)) S.profiles.push(n); renderProfiles(); toast(`Saved as ${n} in Team_Reviews.`); });
+  $("f-profiles").onchange = guard(async e => { if (!e.target.value) return; const d = await call("profile", { root: S.root, name: e.target.value }); await loadConfig(d.config); if (d.converted) toast("This setup used an older turn mode. It now runs as a Peer review."); });
+  $("form").addEventListener("input", e => { if (e.target.id === "f-path") return; if (e.target.id === "f-stages" || e.target.id === "f-criteria") { S.config.template = "Custom"; renderChips(); } changed(); });
+  $("form").addEventListener("change", e => { if (e.target.id !== "f-path") changed(); });
+  const hillSize = new ResizeObserver(drawHill); hillSize.observe($("hill"));
+  const hot = window.claude?.hot;
+  hot?.snapshot?.(() => ({ view: S.view, root: engine?.sample ? "" : S.root, folder: S.run?.folder || "" }));
+  const go = d => boot(d || {}).catch(e => toast(e.message));
+  if (hot?.ready) hot.ready(go); else go(hot?.data);
+}
+</script>
+</body>
+</html>

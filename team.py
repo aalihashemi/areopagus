@@ -1,7 +1,7 @@
 """Areopagus: versioned project settings, bounded dialogue between two AI CLIs and resumable local records."""
 
 from __future__ import annotations
-import sys, os, json, hashlib, datetime, re, uuid, contextlib, threading, zipfile, xml.etree.ElementTree as ET
+import sys, os, json, hashlib, datetime, re, uuid, contextlib, threading, time, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
@@ -136,7 +136,14 @@ def load(p):
 def write(p, s):
     tmp = p.with_name("tmp-" + uuid.uuid4().hex[:10])
     tmp.write_text(s, encoding="utf8", newline="\n")
-    tmp.replace(p)
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 0):
+        try:
+            tmp.replace(p)
+            return
+        except PermissionError:  # Windows refuses while another program has the file open for a moment
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 def save(p, obj):

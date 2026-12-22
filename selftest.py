@@ -812,6 +812,156 @@ else:
         finally:
             w.destroy()
 
+    # ---------- Desktop app bridge ----------
+    def bridge(self, fake):
+        """A Bridge with synthetic replies: call(cmd, ...) returns the reply data, events collects the rest."""
+        import bridge as B
+
+        class Out:
+            def __init__(self):
+                self.lines, self.cond = [], threading.Condition()
+
+            def write(self, x):
+                with self.cond:
+                    self.lines.append(json.loads(x))
+                    self.cond.notify_all()
+
+            def flush(self):
+                pass
+
+        out = Out()
+        b = B.Bridge(out)
+        for target, value in (
+            (mock.patch.object(c, "check", lambda *a, **k: {}), None),
+            (mock.patch.object(c, "managed_offline", lambda: False), None),
+            (mock.patch.object(c, "Service", lambda *a, **k: fake), None),
+            (mock.patch.object(B, "RECENT", self.root / "recent.json"), None),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        ids = iter(range(1, 1000))
+
+        def call(cmd, **k):
+            i = next(ids)
+            b.handle(json.dumps(dict(id=i, cmd=cmd) | k))
+            r = wait(lambda m: m.get("id") == i)
+            if not r["ok"]:
+                raise t.Stop(r["error"])
+            return r["data"]
+
+        def wait(test, start=0):
+            with out.cond:
+                got = out.cond.wait_for(lambda: next((m for m in out.lines[start:] if test(m)), None), 15)
+            self.assertTrue(got, "No message in time")
+            return got
+
+        return b, call, wait, out
+
+    def test_bridge(self):
+        fake = self.peerfake(votes=dict(claude="A", codex="B"))
+        b, call, wait, out = self.bridge(fake)
+        self.addCleanup(b.shutdown)
+        root = str(self.root)
+        hello = call("hello")
+        self.assertIn("Proposal", hello["templates"])
+        self.assertEqual(hello["defaults"], t.defaults())
+        cfg = self.peerconfig(checkpoints=t.CHECKPOINTS[1])
+        self.assertEqual(call("add_files", root=root, files=["résumé.md"])["files"][0]["file"], "résumé.md")
+        outside = call("add_files", root=root, files=[__file__, "missing.md"])
+        self.assertEqual((outside["files"], len(outside["errors"])), ([], 2))
+        shown = call("preview", root=root, config=cfg)
+        self.assertIn("Fixture β64", shown["content"])
+        self.assertIn("Anthropic and OpenAI", shown["warnings"][0])
+        with self.assertRaises(t.Stop):  # nothing starts without the token of what was shown
+            call("start", root=root, config=cfg | dict(brief="Something else"), token=shown["token"])
+        self.assertEqual((self.pcalls, call("runs", root=root)), ([], []))
+        started = call("start", root=root, config=cfg, token=shown["token"])
+        folder = started["folder"]
+        ask = wait(lambda m: m.get("event") == "ask")
+        self.assertEqual((ask["key"], ask["folder"]), ("s1.base", folder))
+        info = call("run", folder=folder)
+        self.assertTrue(info["live"] and info["status"] == "waiting" and len(info["votes"]) == 2)
+        self.assertNotEqual(info["votes"][0]["order"], info["votes"][1]["order"])
+        # a second review waits in the queue
+        second = call(
+            "start",
+            root=root,
+            config=cfg | dict(checkpoints="Off"),
+            token=call("preview", root=root, config=cfg | dict(checkpoints="Off"))["token"],
+        )
+        self.assertTrue(second["queued"])
+        with self.assertRaises(t.Stop):
+            call("answer", key="s9.base", choice="claude")
+        with self.assertRaises(t.Stop):
+            call("answer", key="s1.base", choice="other")
+        call("answer", key="s1.base", choice=ask["recommended"], comment="Keep it short")
+        done = wait(lambda m: m.get("event") == "done" and m["folder"] == folder)
+        self.assertIsNone(done["error"])
+        wait(lambda m: m.get("event") == "done" and m["folder"] == second["folder"])
+        info = call("run", folder=folder)
+        self.assertEqual((info["status"], info["done"], info["live"]), ("complete", 6, False))
+        self.assertEqual(info["files"][0], "Final.md")
+        self.assertEqual(info["owner"]["s1.base"]["comment"], "Keep it short")
+        self.assertIn("Agreed text", call("file", folder=folder, name="Final.md"))
+        for name in ("../../résumé.md", "status.json", "C:/x.md"):
+            with self.assertRaises(t.Stop):
+                call("file", folder=folder, name=name)
+        with self.assertRaises(t.Stop):
+            call("run", folder=root)
+        follow = call("followup", folder=folder)
+        self.assertEqual((len(follow["config"]["files"]), follow["config"]["brief"]), (2, ""))
+        self.assertEqual({r["status"] for r in call("runs", root=root)}, {"complete"})
+        name = call("save_profile", root=root, config=cfg)
+        self.assertEqual(call("profile", root=root, name=name)["config"], cfg)
+        self.assertIn(name, call("open", root=root)["profiles"])
+
+    def test_bridge_pause_resume_and_stop(self):
+        b, call, wait, out = self.bridge(self.peerfake())
+        self.addCleanup(b.shutdown)
+        root = str(self.root)
+        cfg = self.peerconfig(checkpoints="After every stage", budget=5)
+        begin = lambda c: call(
+            "start", root=root, config=c, token=call("preview", root=root, config=c)["token"]
+        )
+        folder = begin(cfg)["folder"]
+        done = wait(lambda m: m.get("event") == "done")
+        self.assertIn("budget reached", done["error"])
+        r = call("resume_preview", folder=folder)
+        self.assertTrue(r["need_more"] and r["done"] == 5)
+        with self.assertRaises(t.Stop):
+            call("resume", folder=folder, token="old", more=3)
+        n = len(out.lines)
+        call("resume", folder=folder, token=r["token"], more=3)
+        wait(lambda m: m.get("event") == "ask", n)
+        call("answer", key="s1.owner0")  # answer later: the review pauses
+        self.assertTrue(wait(lambda m: m.get("event") == "done", n)["waiting"])
+        self.assertEqual(call("run", folder=folder)["status"], "waiting")
+        n = len(out.lines)
+        call("resume", folder=folder, token=call("resume_preview", folder=folder)["token"])
+        wait(lambda m: m.get("event") == "ask", n)
+        call("stop")
+        wait(lambda m: m.get("event") == "done", n)
+        self.assertEqual(call("run", folder=folder)["done"], 6)  # finished replies are kept
+        with self.assertRaises(t.Stop):
+            call("stop")
+
+    def test_bridge_process(self):
+        """The real process: ASCII-only messages, clean end when the app closes its input."""
+        path = Path(__file__).resolve().parent / "bridge.py"
+        ask = (
+            json.dumps(dict(id=1, cmd="add_files", root=str(self.root), files=["résumé.md"])) + "\nnot json\n"
+        )
+        r = subprocess.run(
+            [sys.executable, "-I", "-B", "-X", "utf8", str(path)],
+            input=ask.encode("ascii"),
+            capture_output=True,
+            timeout=30,
+        )
+        one, two = r.stdout.decode("ascii").splitlines()
+        self.assertEqual(json.loads(one)["data"]["files"][0]["file"], "résumé.md")
+        self.assertFalse(json.loads(two)["ok"])
+        self.assertEqual(r.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2,6 +2,7 @@
 Team_Reviews/
 models.json
 last_profile.txt
+recent_projects.json
 client_state/
 tmp-*
 __pycache__/
