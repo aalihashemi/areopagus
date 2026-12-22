@@ -386,8 +386,17 @@ class Bridge:
         ]
         return "\n\n".join(parts + ["SOURCES\n" + (text or "(brief only)")])
 
-    def shown(self, root, c, text, token, done=0):
+    def shown(self, root, c, text, token, done=0, own=()):
         lo, hi = P.estimate(c)
+        extra = []
+        if own:
+            blind = [m["name"] for m in T.council(c) if not P.access_of(c, m)[0]]
+            extra.append(
+                "Too long to send as text with the rest: "
+                + ", ".join(rel for rel, _ in own)
+                + ". The Claude and Codex members open them themselves and must report reading them."
+                + (f" {T.listed(blind)} cannot open files and will not see these." if blind else "")
+            )
         return dict(
             lo=lo,
             hi=hi,
@@ -395,7 +404,7 @@ class Bridge:
             level=P.level(c),
             done=done,
             stages=P.parse_stages(c["stages"]),
-            warnings=self.warnings(root, c),
+            warnings=extra + self.warnings(root, c),
             content=self.content(c, text),
             chars=len(text),
             council=self.people(c, clients.member_settings(T.council(c))),
@@ -423,8 +432,8 @@ class Bridge:
     def do_preview(self, root, config):
         root = self.root(root)
         c = self.config(config)
-        _, text = P.prepare(root, c)
-        out = self.shown(root, c, text, self.token(c, text))
+        _, text, own = P.prepare_all(root, c)
+        out = self.shown(root, c, text, self.token(c, text), own=own)
         with self.state:
             ahead = ([self.job["folder"]] if self.job else []) + self.queue
         if any(f.parent.parent == root for f in ahead):

@@ -1332,6 +1332,52 @@ else:
         lo, hi = P.estimate(self.briefed())
         self.assertEqual((lo - 6, hi - 7), (5, 6))
 
+    def test_more_files_than_fit_are_opened_by_the_members(self):
+        names = [f"note_{i:02}.md" for i in range(45)]
+        for x in names:
+            t.write(self.root / x, f"start of {x} " + "word " * 1800)
+        t.write(self.root / "big.md", "big one " * 50_000)
+        cfg = self.briefed(files=["big.md"] + names, members=[])
+        _, text, own = P.prepare_all(self.root, cfg)
+        self.assertEqual(own[0][0], "big.md")  # too long, and the files after it still go in
+        self.assertIn("DOCUMENT  note_00.md", text)
+        self.assertLess(len(text), P.PASTE_LIMIT)
+        self.assertEqual(len(own) + text.count("DOCUMENT  "), 46)
+        with self.assertRaises(t.Stop) as e:
+            P.prepare(self.root, cfg | dict(folder=False))
+        self.assertIn("read the project folder", str(e.exception))
+        with self.assertRaises(t.Stop):
+            P.prepare(self.root, cfg | dict(files=[f"x{i}.md" for i in range(101)]))
+        fake = self.peerfake()
+        listing = " ".join(rel for rel, _ in own)
+
+        def svc(name, task, *a, **k):
+            got = fake(name, task, *a, **k)
+            if self.pcalls[-1]["kind"] == "READING" and name == "claude":  # reports every file at once
+                return (got[0].replace("read by claude", listing),) + got[1:]
+            return got
+
+        seen = []
+        f = P.newrun(self.store, cfg)
+        self.assertEqual(P.readrun(f)[0]["own"], [rel for rel, _ in own])
+        self.peerrun(f, svc, ask=lambda cp: seen.append(cp) or dict(choice="continue", comment=""))
+        kinds = [(x["name"], x["kind"]) for x in self.pcalls]
+        self.assertEqual(
+            kinds[2:6],
+            [("claude", "READING"), ("codex", "READING"), ("codex", "MORE READING"), ("claude", "BRIEF")],
+        )
+        self.assertIn("- big.md", self.pcalls[4]["task"].split("which the owner chose")[1])
+        self.assertIn("did not report reading big.md", seen[0]["lead"])
+        self.assertNotIn("Claude did not", seen[0]["lead"])
+        for x in self.pcalls[2:]:
+            self.assertIn("FILES TO OPEN YOURSELF", x["task"])
+        b, call, wait, out = self.bridge(fake)
+        self.addCleanup(b.shutdown)
+        gem = cfg | dict(members=t.name_members([dict(provider=p, role="draft") for p in t.COMPANIES]))
+        shown = call("preview", root=str(self.root), config=gem)
+        self.assertIn("Too long to send as text", shown["warnings"][0])
+        self.assertIn("Gemini cannot open files", shown["warnings"][0])
+
     def test_work_waits_until_every_member_can_open_the_files(self):
         tries = iter(["COULD NOT OPEN. rejected: blocked by policy"] * 2)
         fake = self.peerfake(access=dict(codex=lambda: next(tries, None)))

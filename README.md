@@ -124,7 +124,9 @@ Open a folder that already has work in it and the council picks up where it was 
 
 Files that a handover names come first, and texts that only describe a tool in the folder are left out.
 
-Tick or untick what they should start from, and say what to work on if you know. The briefing works out where the project stands and asks which step to do, unless you named one. Then they run two stages:
+Tick up to 100 files, or **Tick all current files**. About 300,000 characters go to every member as text. Claude and Codex members open the rest themselves with folder access and must report reading each one; a member that skips one is sent back to read it, and you see what is still missing. Gemini members see only the text.
+
+Then say what to work on if you know. The briefing works out where the project stands and asks which step to do, unless you named one. Then they run two stages:
 
 1. **Next step**: that step, done completely and nothing beyond it. Changes come as replacement text with the file and section they belong to.
 2. **Handover**: saved as `Handover.md` with the result. The next time you continue, they start from it.

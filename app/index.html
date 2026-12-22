@@ -167,6 +167,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     #lists ul{list-style:none;margin:8px 0 0;padding:0}
     #lists li label{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 12px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
     #lists li b{font-weight:500;overflow-wrap:anywhere}#lists li small{grid-column:2/-1;font-size:14px;color:var(--soft);overflow-wrap:anywhere}#lists time{font-size:14px;color:var(--soft);white-space:nowrap}
+    #lists em{display:none;font-style:normal;color:var(--gold);margin-left:10px}#lists li.own em{display:inline}
     #lists input{grid-row:span 2}#lists details{border-top:0;display:block}
     #plan{display:grid;gap:18px;position:sticky;top:16px}
     #plan ol{margin:0;padding-left:1.3em;display:grid;gap:7px}
@@ -204,7 +205,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
         <div>
           <label><b>Name</b><input id="f-title" autocomplete="off"></label>
           <label><b>Task and what to deliver</b><textarea id="f-brief" rows="8" placeholder="Say what you want, for whom, and any limits. The clearer the task, the better the drafts."></textarea></label>
-          <div><span class="cap">Shared files</span><ul id="files"></ul><div class="row"><button id="f-latest" hidden>Find the latest work again</button><button id="f-add">Add files</button><input id="f-path" class="grow" aria-label="Paste a file path inside the project" placeholder="or paste a file path and press Enter"></div><p id="f-fileinfo" class="soft small" style="margin-top:7px">Text, Markdown, code, CSV, JSON, LaTeX or Word files from the project folder. Drawings and PDFs are not read.</p></div>
+          <div><span class="cap">Shared files</span><ul id="files"></ul><div class="row"><button id="f-latest" hidden>Find the latest work again</button><button id="f-add">Add files</button><input id="f-path" class="grow" aria-label="Paste a file path inside the project" placeholder="or paste a file path and press Enter"></div><p id="f-fileinfo" class="soft small" style="margin-top:7px">Text, Markdown, code, CSV, JSON, LaTeX or Word files from the project folder. Drawings and PDFs are not read. About 300 thousand characters go to every member as text; with folder access, Claude and Codex open the rest themselves.</p></div>
           <label><b>Quality criteria</b><textarea id="f-criteria" rows="4"></textarea></label>
         </div>
         <div>
@@ -483,7 +484,7 @@ const SAMPLE = {
   scan: (() => {
     const f = (file, when, size, why, tick, o = {}) => ({ file, when: when + ":00", size, chars: size, why, tick, ...o });
     return {
-      name: ROOT, count: 64, found: true, unreadable: 18, more: { rest: 0, older: 0 }, unfinished: [], last: { file: "Revision_D/Handover.md", when: "2026-12-20T18:12:00" },
+      name: ROOT, count: 64, found: true, paste: 290000, unreadable: 18, more: { rest: 0, older: 0 }, unfinished: [], last: { file: "Revision_D/Handover.md", when: "2026-12-20T18:12:00" },
       handovers: [f("Revision_D/Handover.md", "2026-12-20T18:12", 6200, "Handover or status note", true), f("Decisions.md", "2026-12-19T11:40", 9100, "Decisions, plan, review or notes", true)],
       results: [], latest: [f("Roof_garden_plan_RevD.md", "2026-12-20T17:55", 48200, "Latest version", true), f("Budget.csv", "2026-12-18T10:05", 3900, "Latest version", true)],
       rest: [f("inputs/Building_rules.md", "2026-10-02T09:00", 22000, "", false)], older: [f("Roof_garden_plan_RevC.md", "2026-12-14T16:20", 45100, "", false, { newer: "Roof_garden_plan_RevD.md" }), f("archive/First_ideas.md", "2026-09-11T14:00", 8000, "", false)],
@@ -630,15 +631,22 @@ function previewDialog(d, title, go, label) {
 // ---------- continue a project ----------
 const KB = n => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const base = f => f.split("/").pop(), place = f => f.split("/").slice(0, -1).join("/");
-function pickSize() {
-  const all = [...$("lists").querySelectorAll("input:checked")], n = all.length, chars = all.reduce((t, x) => t + Number(x.dataset.chars), 0), over = chars > 290000;
-  $("p-size").className = "small" + (over ? " bad" : "");
-  $("p-size").textContent = `${n} file${n === 1 ? "" : "s"} ticked, about ${Math.ceil(chars / 1000).toLocaleString()} thousand characters of 300.${over ? " Untick some before you start." : " Nothing is sent until you confirm the preview."}`;
+let pasteRoom = 290000;
+function pickSize() { // what goes to everyone as text, in order, and what the members open themselves
+  const all = [...$("lists").querySelectorAll("input[type=checkbox]")], picked = all.filter(x => x.checked), can = $("p-folder").checked;
+  let room = pasteRoom - $("p-goal").value.length, own = 0;
+  for (const x of all) x.closest("li").classList.remove("own");
+  for (const x of picked) { const n = Number(x.dataset.chars) + 100; if (n <= room) room -= n; else { own++; x.closest("li").classList.add("own"); } }
+  const n = picked.length, blind = S.config.members.some(m => m.provider === "gemini"), files = `${n} file${n === 1 ? "" : "s"} ticked`;
+  $("p-size").className = "small" + (own && !can ? " bad" : "");
+  $("p-size").textContent = !own ? `${files}. Every member gets ${n === 1 ? "it" : "them"} in full as text. Nothing is sent until you confirm the preview.`
+    : !can ? `${files}, too much for one request. Tick “Let the Claude and Codex members open other files”, and they read ${own === 1 ? "that one" : `the other ${own}`} themselves.`
+    : `${files}. ${n - own} go to every member as text. Claude and Codex open the other ${own === 1 ? "one" : own} themselves and must report reading ${own === 1 ? "it" : "them"}.${blind ? " Gemini cannot open files." : ""}`;
 }
 function fileRow(f) {
   const from = place(f.file) && !f.file.startsWith("Team_Reviews/") ? `in ${place(f.file)}` : "";
   const why = [[f.why, from].filter(Boolean).join(", ").replace(/^in /, "In "), f.note, f.newer && !f.note && `Newer version: ${base(f.newer)}`].filter(Boolean).join(". ");
-  return h("li", {}, h("label", {}, h("input", { type: "checkbox", value: f.file, checked: f.tick, "data-chars": f.chars || f.size, onchange: pickSize }), h("b", { text: base(f.file), title: f.file }), h("time", { text: when(f.when) }), h("small", { text: why || KB(f.size) })));
+  return h("li", {}, h("label", {}, h("input", { type: "checkbox", value: f.file, checked: f.tick, "data-chars": f.chars || (/\.docx$/i.test(f.file) ? Math.round(f.size / 8) : f.size), onchange: pickSize }), h("b", { text: base(f.file), title: f.file }), h("time", { text: when(f.when) }), h("small", {}, why || KB(f.size), h("em", { text: "Opened by the members" }))));
 }
 async function continueView(auto) {
   if (engine.hello.protocol < 3) {
@@ -653,7 +661,10 @@ async function continueView(auto) {
   $("p-facts").textContent = d.last ? `${d.name}: ${d.count.toLocaleString()} files. Last change ${when(d.last.when)}, ${d.last.file}.` : "This folder has no files yet.";
   const section = (title, note, items) => (items.length ? h("section", {}, h("h2", { text: title }), h("p", { class: "soft small", text: note }), h("ul", {}, items.map(fileRow))) : null);
   const fold = (title, items, more) => (items.length ? h("details", {}, h("summary", { text: `${title} (${items.length + more})` }), h("ul", {}, items.map(fileRow)), more ? h("p", { class: "soft small", text: `${more} more are not shown. The council still sees their names.` }) : null) : null);
-  put($("lists"), section("Handovers and records", "Where people or agents wrote down the state of the project.", d.handovers), section("Earlier council results", "Newest first.", d.results), section("Latest work", "The newest version of each document changed recently.", d.latest),
+  pasteRoom = d.paste || 290000;
+  const boxes = () => [...$("lists").querySelectorAll("input[type=checkbox]")];
+  const older = new Set(d.older.map(f => f.file));
+  put($("lists"), h("div", { class: "row" }, h("button", { type: "button", text: "Tick all current files", onclick: () => { for (const x of boxes()) x.checked = !older.has(x.value); $("lists").querySelectorAll("details").forEach((y, i) => { if (!i) y.open = true; }); pickSize(); } }), h("button", { type: "button", class: "bare", text: "Back to the suggestion", onclick: () => { for (const x of boxes()) x.checked = x.defaultChecked; pickSize(); } })), section("Handovers and records", "Where people or agents wrote down the state of the project.", d.handovers), section("Earlier council results", "Newest first.", d.results), section("Latest work", "The newest version of each document changed recently.", d.latest),
     fold("Other current files", d.rest, d.more.rest), fold("Older versions and archive", d.older, d.more.older), d.unreadable ? h("p", { class: "soft small", text: `${d.unreadable} figures, PDFs or other files are listed for the council by name.` }) : null);
   const u = d.unfinished.filter(x => x.peer && !S.waiting.includes(x.folder))[0];
   $("unfinished").hidden = !u;
@@ -837,7 +848,7 @@ async function previewStart() {
 
 // ---------- a review ----------
 const seat = (r, id) => r.council.find(m => m.id === id) || { name: "A member", short: "Member", provider: "claude" };
-const VERB = { draft: "is writing a draft", review: "is judging the versions blind", merge: "is merging the strongest version", check: "is checking the merged final", respond: "is answering objections", final: "is finishing the stage", revise: "is revising with your comments", audit: "is auditing the final", fix: "is correcting the final", access: "is opening one of your files", read: "is reading the project", brief: "is writing the brief and the questions", guide: "is applying your guidance" };
+const VERB = { draft: "is writing a draft", review: "is judging the versions blind", merge: "is merging the strongest version", check: "is checking the merged final", respond: "is answering objections", final: "is finishing the stage", revise: "is revising with your comments", audit: "is auditing the final", fix: "is correcting the final", access: "is opening one of your files", read: "is reading the project", more: "is reading files it had not reported", brief: "is writing the brief and the questions", guide: "is applying your guidance" };
 const stageOf = key => Number.parseInt(key.slice(1), 10) - 1; // the briefing is stage -1
 function currentStage(r) {
   if (!r.peer) return 0;
@@ -857,7 +868,8 @@ function briefStations(r) {
   const tries = id => [...have.map(x => x.key), now].filter(x => x.startsWith("s0.access") && x.endsWith("." + id)).at(-1) || "s0.access." + id;
   const readers = r.council.filter(m => r.folder_access && m.provider !== "gemini"), read = have.some(x => x.key.startsWith("s0.read"));
   if (readers.length && (!read || have.some(x => x.key.startsWith("s0.access")))) out.push(["Access", readers.map(m => peb(tries(m.id), m.id))]);
-  out.push(["Reading", r.council.map(m => peb("s0.read." + m.id, m.id))]);
+  const again = [...new Set([...have.map(x => x.key), now])].filter(x => x.startsWith("s0.more."));
+  out.push(["Reading", [...r.council.map(m => peb("s0.read." + m.id, m.id)), ...again.map(x => peb(x, x.split(".")[2]))]]);
   const briefs = [...new Set(["s0.brief", ...have.map(x => x.key), now])].filter(x => x.startsWith("s0.brief"));
   out.push(["Brief", briefs.map(x => peb(x, r.lead[0]))]);
   const mine = [...Object.keys(r.owner), asks(r.folder) ? S.ask.key : ""].filter(x => /^s0\.(owner|files)/.test(x));
@@ -1181,6 +1193,7 @@ async function boot(state = {}) {
     if (!now || now === store.get("sent:" + S.root).trim()) return go();
     dialog("Replace this setup?", h("p", { text: "The task on this page has not been started or saved as a setup." }), h("button", { type: "submit", class: "go", text: "Replace it" }), guard(async () => { $("dlg").close(); await go(); })); });
   $("g-send").onclick = guard(() => sendGuide(false)); $("g-now").onclick = guard(() => sendGuide(true));
+  $("p-folder").onchange = pickSize; $("p-goal").addEventListener("input", pickSize);
   $("f-latest").onclick = guard(() => continueView());
   $("t-models").onclick = guard(modelsDialog); $("t-accounts").onclick = guard(accounts);
   $("t-engine").onclick = () => (engine?.sample ? toast("The installed app shows where its engine runs here.") : S.busy ? toast("Stop the running review first.") : engineSettings(""));

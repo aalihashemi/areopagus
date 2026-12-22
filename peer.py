@@ -24,6 +24,10 @@ GROWTH = 1.25  # how much a final may grow in the debate before the owner is tol
 DEBATE_ROUNDS = 3  # rounds of objections and answers at the Quality level
 PROMPT_LIMIT = 650_000  # characters per request
 REPLY_LIMIT = 250_000
+PASTE_LIMIT = (
+    300_000  # characters of project text in every request; members open longer selections themselves
+)
+MAX_FILES = 100
 CONTROL = (
     "final",
     "decision log",
@@ -220,26 +224,57 @@ def describe(c):
     )
 
 
-def prepare(root, c):
+def sort_files(root, c, used=0):
+    """Which chosen files go into every request as text, in the owner's order, and which ones the members open
+    themselves because the text limit is reached: ([(file, text)], [(file, characters)])."""
+    paste, own, room = [], [], PASTE_LIMIT - len(c["brief"]) - used - 100 * len(c["files"])
+    for rel in c["files"]:
+        text = T.source(root, rel)
+        if len(text) <= room:
+            paste.append((rel, text))
+            room -= len(text) + 2
+        else:
+            own.append((rel, len(text)))
+    return paste, own
+
+
+def prepare_all(root, c):
     stages = validate(c)
     require(
-        len(c["files"]) <= 40 and len(set(c["files"])) == len(c["files"]), "Choose at most 40 distinct files."
+        len(c["files"]) <= MAX_FILES and len(set(c["files"])) == len(c["files"]),
+        f"Choose at most {MAX_FILES} distinct files.",
     )
-    parts = ["DOCUMENT  " + rel + "\n" + T.source(root, rel) for rel in c["files"]]
+    head = []
     if c.get("continuing"):
         import scan
 
-        parts.insert(0, scan.project_map(root))
-    text = "\n\n".join(parts)
-    require(len(text) + len(c["brief"]) < 300000, "Select fewer excerpts. Limit is about 300,000 characters.")
-    return stages, text
+        head.append(scan.project_map(root))
+    paste, own = sort_files(root, c, sum(map(len, head)))
+    if own:
+        size = sum(len(x) for _, x in paste) + sum(n for _, n in own)
+        require(
+            any(access_of(c, m)[0] for m in T.council(c)),
+            f"The files hold about {size // 1000:,} thousand characters, and {PASTE_LIMIT // 1000} fit in a request. "
+            "Let the Claude and Codex members read the project folder, so they open the rest themselves, or remove some files.",
+        )
+        head.append(
+            "FILES TO OPEN YOURSELF. The owner chose these files too, but they are too long to include here. Open each one that your task "
+            "depends on, in full and in parts if needed. Never judge them by their names.\n"
+            + "\n".join(f"- {rel}  |  about {n // 1000 + 1} thousand characters" for rel, n in own)
+        )
+    text = "\n\n".join(head + ["DOCUMENT  " + rel + "\n" + x for rel, x in paste])
+    return stages, text, own
+
+
+def prepare(root, c):
+    return prepare_all(root, c)[:2]
 
 
 # ---------- run records ----------
 
 
 def newrun(store, c, ident=None):
-    stages, text = prepare(store.parent, c)
+    stages, text, own = prepare_all(store.parent, c)
     ident = ident or datetime.datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]
     require(re.fullmatch(r"[a-zA-Z0-9_-]+", ident), "Invalid run name.")
     folder = store / ident
@@ -258,6 +293,7 @@ def newrun(store, c, ident=None):
         owner={},
         extra=0,
         planned=estimate(c)[1],
+        own=[rel for rel, _ in own],
     )
     T.save(folder / "status.json", s)
     return folder
@@ -498,6 +534,7 @@ KEYNAME = {
     "access": "Access",
     "files": "AccessQuestion",
     "read": "Reading",
+    "more": "MoreReading",
     "brief": "Brief",
     "guide": "Guidance",
 }
@@ -527,6 +564,7 @@ def label(key, stages):
         "fix": "correction after the audits",
         "access": "opening a project file",
         "read": "reading the project",
+        "more": "reading the files it had not reported",
         "brief": "the brief and questions",
         "guide": "revision with your guidance",
     }[word]
@@ -1163,6 +1201,11 @@ class Run:
                 if read
                 else "Read all the materials below. "
             )
+            + (
+                "Open every file listed under FILES TO OPEN YOURSELF in full, in parts if it is long, and give each one a row in your table. "
+                if read and self.s.get("own")
+                else ""
+            )
             + "Then report in at most 900 words.\nUse these headings:\n"
             "## Files — a table: File | Opened in full, in part or not | What it settles. Say plainly what you could not open.\n"
             "## What the owner wants — the deliverable, its form and size, and every limit, from the task and the owner's own files. Quote the words that set a limit.\n"
@@ -1180,6 +1223,24 @@ class Run:
             "each, put two or three options on lines of their own as a), b), c) and mark one (recommended). Write None if there are none."
         )
         return self.prompt(n, -1, "READING", [], work)
+
+    def unreported(self, n, report):
+        """Files the owner chose for this member to open that its report does not mention."""
+        if not self.access(n)[0]:
+            return []
+        said = report.lower()
+        return [f for f in self.s.get("own", []) if Path(f).name.lower() not in said]
+
+    def p_more(self, n, report, left):
+        work = (
+            "Your reading report above does not mention these files, which the owner chose for you to read:\n"
+            + "\n".join("- " + f for f in left)
+            + "\nOpen each one now, in full and in parts if it is long. Then report only what they add or change, in at most 500 words.\n"
+            "Use these headings:\n## Files — a table: File | Opened in full, in part or not | What it settles, with a row for every file above.\n"
+            "## Facts and decisions — each with its source file.\n## Conflicts — with other files or with your first report.\n"
+            + QUESTION_RULE
+        )
+        return self.prompt(n, -1, "MORE READING", ["YOUR READING REPORT\n" + report], work)
 
     def p_brief(self, n, readings, old="", comment=""):
         work = (
@@ -1211,7 +1272,7 @@ class Run:
 
     def wanted(self, body):
         """Files the members want everyone to have, if they are in the project, readable and not shared yet."""
-        out, room = [], 299_000 - len(self.text) - len(self.c["brief"])
+        out, room = [], PASTE_LIMIT - 1000 - len(self.text) - len(self.c["brief"])
         for raw in section(body, "files for everyone").splitlines():
             raw = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip(" |")
             for cut in (None, " | ", " — ", " – ", " - ", ": ", " ("):
@@ -1230,7 +1291,7 @@ class Run:
 
     def share(self, files):
         """Add files the owner agreed to share to everyone's materials, with a copy and a checksum like the others."""
-        parts, room = [], 299_000 - len(self.text) - len(self.c["brief"])
+        parts, room = [], PASTE_LIMIT - 1000 - len(self.text) - len(self.c["brief"])
         for rel in files:
             text = "DOCUMENT  " + rel + "\n" + T.source(self.root, rel)
             if len(text) > room:
@@ -1249,7 +1310,17 @@ class Run:
     def briefing(self):
         rec = ["## Before the work: the briefing"]
         self.check_access(rec)
-        readings = {n: self.call(f"s0.read.{n}", n, self.p_read(n)) for n in self.seats}
+        readings, unread = {}, {}
+        for n in self.seats:
+            readings[n] = self.call(f"s0.read.{n}", n, self.p_read(n))
+            left = self.unreported(n, readings[n])
+            if left:  # the owner chose these files, so remind the member once
+                more = self.call(f"s0.more.{n}", n, self.p_more(n, readings[n], left))
+                readings[n] += "\n\n# Added after a reminder\n\n" + more
+                left = self.unreported(n, readings[n])
+            if left:
+                unread[n] = left
+                rec.append(f"- {self.name(n)} did not report reading: " + ", ".join(left))
         lead = self.lead(0)
         body = self.call("s0.brief", lead, self.p_brief(lead, readings))
         m = 0
@@ -1280,7 +1351,10 @@ class Run:
                     title="Before they start: check the brief"
                     + (" and answer their questions" if qs else ""),
                     lead="Nothing is drafted yet. This brief decides what they deliver, so correct anything that is wrong."
-                    + (" Questions you leave open use the recommended answer." if qs else ""),
+                    + (" Questions you leave open use the recommended answer." if qs else "")
+                    + "".join(
+                        f" {self.name(n)} did not report reading {T.listed(x)}." for n, x in unread.items()
+                    ),
                     summary="\n".join(head),
                     options=options,
                     recommended="continue",

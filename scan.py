@@ -11,7 +11,7 @@ from team import require
 
 MAX_ENTRIES = 20_000
 MAX_DEPTH = 10
-SUGGEST_CHARS = 260_000  # what the suggestion fills; the engine's own limit is higher
+SUGGEST_CHARS = 500_000  # what the suggestion fills; members open themselves what does not fit in a request
 RECENT_DAYS = 21  # latest work: changed this close to the project's last change
 HANDOVER_DAYS = 60
 
@@ -258,7 +258,7 @@ def scan(root):
             return False
         f["chars"] = len(body)
         if f["chars"] > limit or total + f["chars"] > SUGGEST_CHARS:
-            f["note"] = "Too long to add with the rest. Tick it if it matters most."
+            f["note"] = "Long, so not in the suggestion"
             return False
         f["tick"] = True
         total += f["chars"]
@@ -298,9 +298,9 @@ def scan(root):
     for f in sorted(fresh, key=lambda f: (weight(f), not f["named"], -f["time"])):
         why = "Named in a handover" if f["named"] else "Latest version"
         why = "Decisions, plan, review or notes" if f["rank"] == 2 else why
-        if ticked < 24:
-            ticked += suggest(f, 100_000, why)
-    latest = [f for f in work if "why" in f]
+        if ticked < 40:
+            ticked += suggest(f, 200_000, why)
+    latest = sorted((f for f in work if "why" in f), key=lambda f: (not f["named"], -f["time"]))
     rest = [f for f in work if "why" not in f]
     older = sorted((f for f in text if f["old"]), key=lambda f: -f["time"])
     return dict(
@@ -343,6 +343,7 @@ def report(root):
         more=dict(rest=max(0, len(s["rest"]) - 60), older=max(0, len(s["older"]) - 60)),
         unreadable=len(s["unreadable"]),
         unfinished=[{k: r[k] for k in ("folder", "title", "peer")} for r in s["unfinished"][:5]],
+        paste=P.PASTE_LIMIT - len(project_map(root)) - 1000,  # room for the chosen files in every request
         found=bool(s["handovers"] or s["latest"] or s["results"]),
     )
 
