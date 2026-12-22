@@ -200,6 +200,8 @@ function fillNode(e, props, kids) {
 }
 const h = (tag, props, ...kids) => fillNode(document.createElement(tag), props, kids);
 const s = (tag, props, ...kids) => fillNode(document.createElementNS(NS, tag), props, kids);
+// Unlike replaceChildren alone, this leaves out missing parts instead of printing them as "null".
+const put = (box, ...kids) => box.replaceChildren(...kids.flat().filter(c => c != null && c !== false));
 const NAMES = { claude: "Claude", codex: "Codex" };
 const other = a => (a === "claude" ? "codex" : "claude");
 const versionName = v => `${NAMES[v.replace("2", "")]} ${v.endsWith("2") ? 2 : 1}`;
@@ -304,7 +306,7 @@ class Engine {
     const file = folder.replace(/[\\/]+$/, "") + sep + "bridge.py";
     if (!(await this.d.fs.exists(file))) throw new Error(`bridge.py was not found in ${folder}. Choose the folder that holds the Areopagus engine.`);
     const tries = python ? [[python]] : win
-      ? [["py", "-3"], ["python"]]
+      ? [...(await this.installs()), ["py", "-3"], ["python"]]
       : [["/opt/homebrew/bin/python3"], ["/usr/local/bin/python3"], ["python3"]];
     let last = "";
     for (const [cmd, ...pre] of tries) {
@@ -313,6 +315,14 @@ class Engine {
       catch (e) { last = e.message; }
     }
     throw new Error("Python could not start the engine. " + last);
+  }
+  async installs() { // the python.org installer's usual places on Windows, newest first
+    const out = [];
+    for (const place of ["C:\\Program Files", (await this.d.os.homedir().catch(() => "")) + "\\AppData\\Local\\Programs\\Python"]) {
+      const names = await this.d.fs.readdir(place).catch(() => []);
+      out.push(...names.filter(x => x.isDirectory).map(x => [Number((x.name.match(/^Python3(\d{1,2})$/) || [])[1]), `${place}\\${x.name}\\python.exe`]).filter(x => x[0] >= 10));
+    }
+    return out.sort((a, b) => b[0] - a[0]).map(x => [x[1]]);
   }
   attempt(cmd, args, cwd) {
     return new Promise((ok, no) => {
@@ -441,7 +451,7 @@ function statusWord(r) {
 function renderRuns() {
   const p = $("project");
   p.children[0].textContent = S.name || "Choose a project folder"; p.children[1].textContent = S.root ? `\u200e${S.root}\u200e` : ""; p.title = S.root;
-  $("runs").replaceChildren(...(S.runs.length ? S.runs.map(r => h("button", { "aria-current": S.view === "run" && sameRun(r.folder) ? "true" : null, onclick: guard(() => openRun(r.folder)) },
+  put($("runs"), ...(S.runs.length ? S.runs.map(r => h("button", { "aria-current": S.view === "run" && sameRun(r.folder) ? "true" : null, onclick: guard(() => openRun(r.folder)) },
     h("i", { class: asks(r.folder) ? "asks" : r.live ? "live" : r.status === "complete" ? "complete" : "" }), h("b", { text: r.title }), h("small", { text: `${when(r.created)}${r.created ? " · " : ""}${statusWord(r)}` }))) : [h("p", { class: "soft small", style: "padding:6px", text: S.root ? "No reviews in this project yet." : "Choose a folder to see its reviews." })]));
 }
 async function refreshRuns() { if (S.root) S.runs = await call("runs", { root: S.root }); renderRuns(); }
@@ -468,7 +478,7 @@ async function chooseProject() {
 // ---------- dialogs ----------
 function dialog(title, body, buttons, submit) {
   const d = $("dlg");
-  d.replaceChildren(h("form", { onsubmit: e => { e.preventDefault(); if (submit) submit(); } }, h("h2", { text: title }), body, h("div", { class: "row end" }, h("button", { type: "button", text: "Cancel", onclick: () => d.close() }), buttons)));
+  put(d, h("form", { onsubmit: e => { e.preventDefault(); if (submit) submit(); } }, h("h2", { text: title }), body, h("div", { class: "row end" }, h("button", { type: "button", text: "Cancel", onclick: () => d.close() }), buttons)));
   if (!d.open) d.showModal();
 }
 function modelField(agent, value, blank, id) {
@@ -520,15 +530,15 @@ let modelInputs = {}, estimateTimer;
 const freshConfig = () => ({ ...structuredClone(engine.hello.defaults), title: S.name || "New project" });
 function renderModels() {
   modelInputs = {}; const m = engine.hello.models;
-  $("f-models").replaceChildren(...["claude", "codex"].map(a => (modelInputs[a] = modelField(a, S.config?.[a + "_model"] || "", `Default (${modelName(a, m[a])})`, "f-model-" + a)).node));
+  put($("f-models"), ...["claude", "codex"].map(a => (modelInputs[a] = modelField(a, S.config?.[a + "_model"] || "", `Default (${modelName(a, m[a])})`, "f-model-" + a)).node));
 }
 function renderProfiles() {
   const p = $("f-profiles"); p.hidden = !S.profiles.length;
-  p.replaceChildren(h("option", { value: "", text: "Open a setup" }), ...S.profiles.map(x => h("option", { value: x, text: x.replace(/\.json$/, "") })));
+  put(p, h("option", { value: "", text: "Open a setup" }), ...S.profiles.map(x => h("option", { value: x, text: x.replace(/\.json$/, "") })));
 }
-function chips(box, items, value, pick) { box.replaceChildren(...items.map(x => h("button", { type: "button", "aria-pressed": String(x === value()), text: x, onclick: () => { pick(x); } }))); }
+function chips(box, items, value, pick) { put(box, ...items.map(x => h("button", { type: "button", "aria-pressed": String(x === value()), text: x, onclick: () => { pick(x); } }))); }
 function renderFiles() {
-  $("files").replaceChildren(...S.config.files.map(f => h("li", {}, h("span", { text: f }), h("button", { class: "bare", "aria-label": "Remove " + f, text: "Remove", onclick: () => { S.config.files = S.config.files.filter(x => x !== f); renderFiles(); changed(); } }))));
+  put($("files"), ...S.config.files.map(f => h("li", {}, h("span", { text: f }), h("button", { class: "bare", "aria-label": "Remove " + f, text: "Remove", onclick: () => { S.config.files = S.config.files.filter(x => x !== f); renderFiles(); changed(); } }))));
 }
 function renderChips() {
   const t = engine.hello.templates;
@@ -542,7 +552,7 @@ function renderChips() {
 }
 async function loadConfig(c) {
   S.config = { ...engine.hello.defaults, ...c };
-  $("f-checkpoints").replaceChildren(...engine.hello.checkpoints.map(x => h("option", { value: x, text: x === "Off" ? "Never, use the recommended options" : x })));
+  put($("f-checkpoints"), ...engine.hello.checkpoints.map(x => h("option", { value: x, text: x === "Off" ? "Never, use the recommended options" : x })));
   for (const k of [...TEXTS, ...PICK, ...NUM]) $("f-" + k).value = S.config[k];
   for (const k of TICK) $("f-" + k).checked = S.config[k];
   renderModels(); renderChips(); renderFiles(); renderProfiles(); changed();
@@ -650,7 +660,7 @@ function drawHill() {
     const lit = reached || pebs.some(b => b.reply || b.now);
     kids.push(s("text", { x, y: top + (last ? 26 : 24), "text-anchor": "middle", class: lit ? null : "pend", text: name }));
   });
-  svg.replaceChildren(...kids);
+  put(svg, ...kids);
 }
 function stateOf(r) {
   const again = text => h("button", { class: "go", text, onclick: guard(() => resume(r.folder)) });
@@ -685,7 +695,7 @@ function renderRun() {
   $("r-title").textContent = r.title;
   $("r-meta").textContent = [r.peer ? r.level + " level" : "Turn mode", `${r.done} of about ${r.planned} requests`, r.budget ? `budget ${r.budget}` : ""].filter(Boolean).join(", ");
   $("stages").hidden = !r.peer || r.stages.length < 2;
-  $("stages").replaceChildren(...r.stages.map((x, k) => h("button", { "aria-pressed": String(k === S.stage), text: `${k + 1}. ${x.title}`, onclick: () => { S.stage = k; S.pinned = true; renderRun(); } })));
+  put($("stages"), ...r.stages.map((x, k) => h("button", { "aria-pressed": String(k === S.stage), text: `${k + 1}. ${x.title}`, onclick: () => { S.stage = k; S.pinned = true; renderRun(); } })));
   const votes = r.votes.filter(v => v.stage === S.stage && v.order.length);
   $("votes").textContent = votes.map(v => `${NAMES[v.by]} ranked ${v.order.map(versionName).join(", ")}`).join(".  ") + (votes.length ? "." : "");
   drawHill();
@@ -693,12 +703,12 @@ function renderRun() {
   $("s-title").textContent = title; started = sub === "elapsed" ? Date.parse(r.current.started) : 0;
   $("s-sub").textContent = sub === "elapsed" ? "" : sub; tick();
   $("meter").firstChild.style.width = `${Math.min(100, (100 * r.done) / Math.max(1, r.planned))}%`;
-  $("s-actions").replaceChildren(...actions.filter(Boolean), ...(engine.sample ? [] : [h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder(r.folder + engine.sep + (r.files[0] || "status.json"))) })]));
+  put($("s-actions"), ...actions.filter(Boolean), ...(engine.sample ? [] : [h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder(r.folder + engine.sep + (r.files[0] || "status.json"))) })]));
   renderBallot(); renderSheet();
 }
 function renderBallot() {
   const b = $("ballot"), a = S.ask && sameRun(S.ask.folder) ? S.ask : null;
-  if (!a) { b.hidden = true; b.dataset.key = ""; b.replaceChildren(); return; }
+  if (!a) { b.hidden = true; b.dataset.key = ""; put(b); return; }
   if (b.dataset.key === a.folder + a.key) return; // keep what the person is writing
   b.dataset.key = a.folder + a.key; b.hidden = false;
   const note = h("textarea", { id: "b-note", rows: 3 });
@@ -706,7 +716,7 @@ function renderBallot() {
     if (choice === "revise" && !note.value.trim()) { note.focus(); return toast("Write what should change first."); }
     await call("answer", { key: a.key, choice, comment: note.value });
   });
-  b.replaceChildren(h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), doc(a.summary.replace(/^# .*\n/, ""), true),
+  put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), doc(a.summary.replace(/^# .*\n/, ""), true),
     h("label", {}, h("b", { text: "Your comments or answers to their questions (needed only for a revision)" }), note),
     h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
     a.until ? h("p", { class: "small", style: "margin-top:12px", text: `Without an answer by ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, the recommended option is used.` }) : null);
@@ -718,20 +728,20 @@ async function renderSheet() {
   const files = r.files.filter(f => DOCS[f] || !r.files.includes("All_Stages.md")).filter(f => DOCS[f] || !(r.files.includes("Final.md") && r.stages.length === 1));
   const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ["replies", `Replies (${r.replies.length})`], ["log", "Activity"]];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = files.length && !r.live ? files[0] : r.live && !engine.sample ? "log" : "replies";
-  $("tabs").replaceChildren(...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
+  put($("tabs"), ...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
   const box = $("sheet"), reader = async (name, back) => {
     if (box.dataset.name === r.folder + name && box.childElementCount) return;
     const text = await call("file", { folder: r.folder, name }); if (mine !== sheetTurn) return;
     box.dataset.name = r.folder + name;
-    box.replaceChildren(h("div", { class: "row bar" }, back ? h("button", { text: "All replies", onclick: () => { S.reply = ""; renderSheet(); } }) : null, h("button", { text: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied as Markdown."); }) })), doc(text));
+    put(box, h("div", { class: "row bar" }, back ? h("button", { text: "All replies", onclick: () => { S.reply = ""; renderSheet(); } }) : null, h("button", { text: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied as Markdown."); }) })), doc(text));
   };
   try {
     if (S.tab === "replies" && S.reply) return await reader(S.reply, true);
     if (S.tab !== "replies" && S.tab !== "log") return await reader(S.tab);
-  } catch (e) { box.dataset.name = ""; return box.replaceChildren(h("p", { class: "bad", text: e.message })); }
+  } catch (e) { box.dataset.name = ""; return put(box, h("p", { class: "bad", text: e.message })); }
   box.dataset.name = "";
-  if (S.tab === "log") return box.replaceChildren(h("div", { id: "log", text: (S.lines[r.folder] || []).join("\n") || "Messages of a running review appear here. This list is not kept after you close the app." }));
-  box.replaceChildren(r.replies.length ? h("div", { id: "replies" }, r.replies.map(x => h("button", { onclick: () => { S.reply = x.file; renderSheet(); } }, h("i", { style: `background:var(--${x.name})` }), h("span", { text: `${NAMES[x.name]}, ${x.label.replace(/^Stage \d+ [^:]*: /, m => (r.stages.length > 1 ? m : ""))}` }), h("small", { text: x.tokens_out ? `${x.tokens_out.toLocaleString()} tokens` : "" })))) : h("p", { class: "soft", text: "No replies yet." }));
+  if (S.tab === "log") return put(box, h("div", { id: "log", text: (S.lines[r.folder] || []).join("\n") || "Messages of a running review appear here. This list is not kept after you close the app." }));
+  put(box, r.replies.length ? h("div", { id: "replies" }, r.replies.map(x => h("button", { onclick: () => { S.reply = x.file; renderSheet(); } }, h("i", { style: `background:var(--${x.name})` }), h("span", { text: `${NAMES[x.name]}, ${x.label.replace(/^Stage \d+ [^:]*: /, m => (r.stages.length > 1 ? m : ""))}` }), h("small", { text: x.tokens_out ? `${x.tokens_out.toLocaleString()} tokens` : "" })))) : h("p", { class: "soft", text: "No replies yet." }));
 }
 
 // ---------- events from the engine ----------
@@ -757,7 +767,7 @@ function onEvent(m) {
 }
 
 // ---------- start ----------
-function gate(title, body, buttons) { $("gate").replaceChildren(h("h1", { class: "title", text: title }), ...body, h("div", { class: "row" }, buttons)); show("gate"); }
+function gate(title, body, buttons) { put($("gate"), h("h1", { class: "title", text: title }), ...body, h("div", { class: "row" }, buttons)); show("gate"); }
 async function connect(state = {}) {
   const folder = store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
   if (!folder) return engineSettings("");
@@ -765,6 +775,7 @@ async function connect(state = {}) {
   engine = new Engine(desktop, onEvent, why => { engine.p = null; S.ask = null; gate("The engine stopped", [h("p", { text: why }), h("p", { class: "soft", text: "Finished replies are saved. A stopped review can be resumed from the list." })], h("button", { class: "go", text: "Start it again", onclick: () => connect() })); });
   try { await engine.start(folder, python); }
   catch (e) { return engineSettings(e.message); }
+  store.set("engine", folder);
   let draft = null; try { draft = JSON.parse(store.get("draft") || "null"); } catch { /* start fresh */ }
   const root = state.root || store.get("root") || engine.hello.recent[0] || "";
   if (root) try { await openProject(root); } catch (e) { toast(e.message); }
@@ -792,13 +803,13 @@ function startSample() {
 }
 async function sampleNotice() {
   const box = $("notice"), line = text => h("span", { class: "grow", text });
-  box.replaceChildren(line("Sample review. Real reviews run in the installed app, which you add from the Claude desktop app.")); box.hidden = false;
+  put(box, line("Sample review. Real reviews run in the installed app, which you add from the Claude desktop app.")); box.hidden = false;
   const inst = desktop?.install; if (!inst) return;
   const offer = state => {
     if (state === "opened" || state === "cancelled") return;
     const open = state === "installed" && inst.open;
     if (!open && state !== "available") return;
-    box.replaceChildren(line("Sample review. Install the app to run real ones on this computer."), h("button", { class: "go", id: "install", text: open ? "Open the app" : "Install as app", onclick: () => inst[open ? "open" : "request"]().then(offer, e => toast(e.message)) }));
+    put(box, line("Sample review. Install the app to run real ones on this computer."), h("button", { class: "go", id: "install", text: open ? "Open the app" : "Install as app", onclick: () => inst[open ? "open" : "request"]().then(offer, e => toast(e.message)) }));
   };
   offer(await inst.state());
 }
