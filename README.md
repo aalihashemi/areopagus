@@ -149,9 +149,13 @@ A checkpoint shows their questions, each with a recommended option, the agreed r
 
 Each review keeps its own copy of its setup. Open it at any time under **Setup** in the review, also while it runs. **Setup for the next round** is separate: change the task, the council, the stages or the limits while something runs, and start it now or later. Every project remembers its own. A round that you queue behind a running one uses the files as they are at that moment, so start it afterwards if it should build on the running one's result.
 
-### Budget and queue
+### Budget, queue and several projects
 
-**Budget** (default 60) caps the number of requests in a review. When it is reached the review stops, and Resume asks how many more to allow. While one review runs you can prepare another and press **Preview & queue**. Queued reviews run one after another. If one stops, for example at a usage limit, the queue pauses and **Run queue** continues it.
+**Budget** (default 60) caps the number of requests in a review. When it is reached the review stops, and Resume asks how many more to allow. While one review runs you can prepare another for the same project and press **Preview & queue**. Queued reviews of one project run one after another.
+
+**Several projects at once.** The desktop app runs up to three projects side by side. Open another project and start its review; **Other projects at work** lists the rest and shows which one needs your answer. Stopping one leaves the others running. The window (`start.cmd`, `start.sh`) runs one project, so open it once per project. A review that runs in another window is recognized and never started twice. All of them share the usage limits of your plans.
+
+**Usage limits.** When a member reaches a usage limit, or its service is overloaded, the review waits and tries again every 10 minutes, for up to 12 hours, as long as the app or window stays open. You can stop it meanwhile and resume later. A limit that waiting cannot fix, such as an empty credit balance, stops the review. If one stops, for example at a usage limit, the queue pauses and **Run queue** continues it.
 
 ## Turn modes
 

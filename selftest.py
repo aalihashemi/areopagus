@@ -1750,7 +1750,7 @@ else:
         root = str(self.root)
         with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
             hello = call("hello")
-            self.assertEqual((hello["protocol"], hello["kinds"]), (5, {}))
+            self.assertEqual((hello["protocol"], hello["kinds"]), (6, {}))
             self.assertEqual(hello["continuing"], t.CONTINUE)
             cfg = self.peerconfig(checkpoints="After every stage", quality="Standard", files=["résumé.md"])
             begin = lambda c: call(
@@ -1795,6 +1795,122 @@ else:
         old = t.newrun(self.store, self.config)  # a turn-mode review from before councils
         turn = call("setup", folder=str(old))
         self.assertEqual((turn["peer"], turn["mode"], turn["config"]["mode"]), (False, "Collaborate", t.PEER))
+
+    # ---------- several projects at once, and usage limits ----------
+    def test_projects_run_side_by_side(self):
+        fake = self.peerfake()
+        b, call, wait, out = self.bridge(fake)
+        self.addCleanup(b.shutdown)
+        roots = [self.root, self.root / "Second", self.root / "Third"]
+        for x in roots[1:]:
+            x.mkdir()
+        cfg = self.peerconfig(checkpoints="After every stage", files=[])
+
+        def begin(root):
+            d = call("preview", root=str(root), config=cfg)
+            return call("start", root=str(root), config=cfg, token=d["token"]), d
+
+        # an older page sees one review at a time
+        one, _ = begin(roots[0])
+        two, d = begin(roots[1])
+        self.assertEqual((one["queued"], two["queued"], d["busy"]), (False, True, True))
+        call("queue", remove=two["folder"])
+        self.assertEqual(call("parallel"), 3)
+        two, d = begin(roots[1])
+        self.assertEqual((two["queued"], d["busy"]), (False, False))
+        self.assertIn("share the limits", " ".join(d["warnings"]))
+        again, d = begin(roots[1])  # the same project still takes one at a time
+        self.assertEqual((again["queued"], d["busy"]), (True, True))
+        self.assertIn("Another round of this project", d["warnings"][0])
+        for x in (one, two):
+            wait(lambda m: m.get("event") == "ask" and m["folder"] == x["folder"])
+        run = [m for m in out.lines if m.get("event") == "queue"][-1]["running"]
+        self.assertEqual({(m["project"], m["asks"]) for m in run}, {(roots[0].name, True), ("Second", True)})
+        # both ask the same question, so an answer has to name its review
+        key = next(m for m in out.lines if m.get("event") == "ask")["key"]
+        with self.assertRaises(t.Stop):
+            b.do_answer(key, "continue")
+        with self.assertRaises(t.Stop):
+            b.do_stop()
+        call("answer", key=key, choice="continue", folder=two["folder"])
+        wait(lambda m: m.get("event") == "done" and m["folder"] == two["folder"])
+        self.assertTrue(call("run", folder=one["folder"])["live"])
+        wait(
+            lambda m: m.get("event") == "ask" and m["folder"] == again["folder"]
+        )  # the next round began by itself
+        call("stop", folder=again["folder"])
+        wait(lambda m: m.get("event") == "done" and m["folder"] == again["folder"])
+        call("answer", key=key, choice="continue")  # only one is left, so this is clear again
+        wait(lambda m: m.get("event") == "done" and m["folder"] == one["folder"])
+        self.assertEqual(call("run", folder=one["folder"])["status"], "complete")
+        self.assertEqual((b.jobs, b.pending), ({}, {}))
+
+    def test_a_review_in_another_window_is_recognized(self):
+        b, call, wait, out = self.bridge(self.peerfake())
+        f = P.newrun(self.store, self.peerconfig())
+        s = t.load(f / "status.json")
+        s["status"] = "running"
+        t.save(f / "status.json", s)
+        self.assertFalse(call("run", folder=str(f))["elsewhere"])  # it crashed: resume is offered
+        with t.lock(self.store):
+            self.assertTrue(call("run", folder=str(f))["elsewhere"])
+            self.assertTrue(call("runs", root=str(self.root))[0]["elsewhere"])
+            with self.assertRaisesRegex(t.Stop, "another Areopagus window"):
+                b.do_resume_preview(str(f))
+        self.assertFalse(t.held(self.store))
+        self.assertFalse(t.held(self.root))
+
+    def test_a_usage_limit_is_waited_out(self):
+        for said, waits in (
+            ("You've hit your session limit · resets 3:45pm", True),
+            ("You've hit your weekly limit · resets Mon 9am", True),
+            ("You've hit your Opus limit · resets 3:45pm", True),
+            ("API Error: Repeated 529 Overloaded errors", True),
+            ("Credit balance is too low", False),
+            ("You've hit your monthly spend limit", False),
+        ):
+            reply = json.dumps(dict(subtype="success", is_error=True, result=said))
+            with self.assertRaises(t.Stop) as e:
+                c.decode("claude", 1, reply, "", False, None)
+            self.assertEqual((e.exception.limit, e.exception.said), (waits, said))
+        for said, waits in (
+            ("You've hit your usage limit. Upgrade to Pro or try again at Mar 20th, 2027 3:36 PM.", True),
+            ("something odd happened", False),
+        ):
+            with self.assertRaises(t.Stop) as e:
+                c.decode("codex", 1, "", said, False, None)
+            self.assertEqual(e.exception.limit, waits)
+        self.assertIn("something odd happened", str(e.exception))
+        fake, left, f = self.peerfake(), [3], P.newrun(self.store, self.peerconfig())
+        seen = []
+
+        def svc(name, task, *a, **k):
+            if len(self.pcalls) == 3 and left[0]:
+                left[0] -= 1
+                e = t.Stop("Claude stopped (1) — usage, credits or rate limit.")
+                e.limit, e.said = True, "You've hit your session limit · resets 3:45pm"
+                raise e
+            return fake(name, task, *a, **k)
+
+        def pause(me, seconds):
+            seen.append(t.load(f / "status.json")["pause"])
+
+        with mock.patch.object(P.Run, "pause", pause):
+            s = self.peerrun(f, svc)
+        self.assertEqual((s["status"], len(s["results"]), len(s["attempts"])), ("complete", 6, 6))
+        self.assertEqual(len(seen), 3)
+        self.assertIn("resets 3:45pm", seen[0]["said"])
+        self.assertNotIn("pause", s)
+        # it does not wait for ever, and Stop ends the wait
+        left[0], f = 99, P.newrun(self.store, self.peerconfig())
+        self.pcalls.clear()
+        with mock.patch.object(P, "LIMIT_LONGEST", -1), self.assertRaises(t.Stop):
+            self.peerrun(f, svc)
+        stop = threading.Event()
+        threading.Timer(0.4, stop.set).start()
+        with self.assertRaises(t.Stop):
+            P.run(f, lambda _: None, stop, service=svc)
+        self.assertNotIn("pause", P.readrun(f)[0])
 
     # ---------- Desktop app bridge ----------
     def bridge(self, fake):

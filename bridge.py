@@ -18,7 +18,7 @@ import peer as P
 import scan, kinds
 from team import clients, Stop, require
 
-PROTOCOL = 5
+PROTOCOL = 6
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -56,14 +56,20 @@ def pick_dialog(kind, start):
     sys.__stdout__.flush()
 
 
+MOST_AT_ONCE = 3  # projects that may run side by side
+
+
 class Bridge:
     def __init__(self, out):
         self.out = out
         self.write_lock = threading.Lock()
         self.state = threading.RLock()
-        self.job = None  # dict(folder, cancel, thread)
+        self.jobs = (
+            {}
+        )  # project folder -> dict(folder, cancel, redo, thread); one review at a time in each project
+        self.most = 1  # an app page that can show several running projects raises this, see do_parallel
         self.queue = []
-        self.pending = None  # dict(cp, event, answer)
+        self.pending = {}  # review folder -> dict(cp, event, answer)
         self.helper = None  # cancels a request for proposed stages
         self.closing = False
 
@@ -145,8 +151,21 @@ class Bridge:
         c["members"] = T.name_members(c["members"])  # names and ids always follow the chosen models
         return c
 
+    @staticmethod
+    def home(folder):
+        return folder.parent.parent
+
     def live(self, folder):
-        return bool(self.job and self.job["folder"] == folder)
+        job = self.jobs.get(self.home(folder))
+        return bool(job and job["folder"] == folder)
+
+    def elsewhere(self, folder, s):
+        """It runs in another Areopagus window on this computer."""
+        return s["status"] == "running" and not self.live(folder) and T.held(folder.parent)
+
+    def full(self, root):
+        """A new review of this project has to wait."""
+        return root in self.jobs or len(self.jobs) >= self.most
 
     # ---------- settings and projects ----------
     def do_hello(self):
@@ -238,6 +257,7 @@ class Bridge:
                         created=s.get("created"),
                         live=self.live(f.parent),
                         queued=any(x == f.parent for x in self.queue),
+                        elsewhere=self.elsewhere(f.parent, s),
                     )
                 )
             except Exception:
@@ -410,7 +430,7 @@ class Bridge:
             council=self.people(c, clients.member_settings(T.council(c))),
             web=c["web"],
             folder=c["folder"],
-            busy=bool(self.job),
+            busy=self.full(Path(root)),
             token=token,
         )
 
@@ -435,8 +455,12 @@ class Bridge:
         _, text, own = P.prepare_all(root, c)
         out = self.shown(root, c, text, self.token(c, text), own=own)
         with self.state:
-            ahead = ([self.job["folder"]] if self.job else []) + self.queue
-        if any(f.parent.parent == root for f in ahead):
+            ahead = [j["folder"] for j in self.jobs.values()] + self.queue
+        if any(self.home(f) != root for f in ahead):
+            out["warnings"].append(
+                "Another project is running or waiting too. They share the limits of your plans, so each may have to wait for a limit sooner."
+            )
+        if any(self.home(f) == root for f in ahead):
             out["warnings"].insert(
                 0,
                 "Another round of this project is still running or queued. This one waits for it, but uses the files as they are "
@@ -479,6 +503,7 @@ class Bridge:
             s["status"] != "complete", "This review is complete. Use Follow up to continue from its result."
         )
         require(not self.live(folder), "This review is already running.")
+        require(not self.elsewhere(folder, s), "This review is running in another Areopagus window.")
         require(folder not in self.queue, "This review is already in the queue.")
         return s, text
 
@@ -509,25 +534,62 @@ class Bridge:
         return dict(root=str(root), config=self.with_members(c))
 
     # ---------- running ----------
+    def do_parallel(self, on=True):
+        """Projects may run side by side. Only a page that can show several running reviews asks for this."""
+        with self.state:
+            self.most = MOST_AT_ONCE if on else 1
+        return self.most
+
     def submit(self, folder):
         with self.state:
-            if self.job:
+            if self.full(self.home(folder)):
                 self.queue.append(folder)
                 self.queued()
                 return dict(folder=str(folder), queued=True)
             self.begin(folder)
+            self.queued()
             return dict(folder=str(folder), queued=False)
 
+    def running(self):
+        out = []
+        for root, job in self.jobs.items():
+            out.append(
+                dict(
+                    folder=str(job["folder"]),
+                    root=str(root),
+                    project=root.name,
+                    title=job["title"],
+                    asks=job["folder"] in self.pending,
+                )
+            )
+        return out
+
     def queued(self):
-        self.event("queue", waiting=[str(x) for x in self.queue], busy=bool(self.job))
+        self.event(
+            "queue", waiting=[str(x) for x in self.queue], busy=bool(self.jobs), running=self.running()
+        )
+
+    def advance(self, skip=None):
+        """Start what is waiting, in order, where its project is free. Returns whether anything started."""
+        started = False
+        for folder in list(self.queue):
+            root = self.home(folder)
+            if self.closing or root == skip or self.full(root):
+                continue
+            self.queue.remove(folder)
+            self.begin(folder)
+            started = True
+        return started
 
     def begin(self, folder):
         cancel, redo = threading.Event(), threading.Event()
-        expected = T.signature(T.load(folder / "status.json"))
-        self.job = dict(folder=folder, cancel=cancel, redo=redo)
-        th = threading.Thread(target=self.work, args=(folder, cancel, redo, expected), daemon=True)
-        self.job["thread"] = th
-        th.start()
+        raw = T.load(folder / "status.json")
+        job = dict(folder=folder, cancel=cancel, redo=redo, title=raw["settings"]["title"])
+        self.jobs[self.home(folder)] = job
+        job["thread"] = threading.Thread(
+            target=self.work, args=(folder, cancel, redo, T.signature(raw)), daemon=True
+        )
+        job["thread"].start()
 
     def work(self, folder, cancel, redo, expected):
         self.event("started", folder=str(folder))
@@ -546,19 +608,21 @@ class Bridge:
         except Exception as e:
             err = str(e) or type(e).__name__
         with self.state:
-            self.job = None
-            nxt = self.queue.pop(0) if self.queue and not err and not self.closing else None
+            root = self.home(folder)
+            self.jobs.pop(root, None)
             self.event("done", folder=str(folder), error=err, waiting=waiting)
-            if nxt:
-                self.begin(nxt)
+            # after a stop, the next round of the same project waits until the owner has looked
+            self.advance(skip=root if err else None)
             self.queued()
 
     def ask(self, cp, cancel):
         """Blocks the review until the owner answers, the wait ends or the review is stopped."""
         box = dict(cp=cp, event=threading.Event(), answer=None)
         end = time.time() + cp["wait"] * 60 if cp.get("wait") else None
+        folder = Path(cp["folder"])
         with self.state:
-            self.pending = box
+            self.pending[folder] = box
+            self.queued()
         self.event("ask", **self.asking(box, end))
         while not box["event"].wait(0.3):
             if cancel.is_set():
@@ -567,7 +631,8 @@ class Bridge:
                 box["answer"] = dict(choice=cp["recommended"], comment="", auto=True)
                 break
         with self.state:
-            self.pending = None
+            self.pending.pop(folder, None)
+            self.queued()
         self.event("closed", key=cp["key"], folder=cp["folder"])
         return box["answer"]
 
@@ -590,15 +655,20 @@ class Bridge:
         notes = P.add_note(folder, text)
         restarted = False
         with self.state:
-            if restart and self.live(folder) and not self.pending:
-                self.job["redo"].set()
+            if restart and self.live(folder) and folder not in self.pending:
+                self.jobs[self.home(folder)]["redo"].set()
                 restarted = True
         return dict(notes=notes, restarted=restarted)
 
-    def do_answer(self, key, choice="", comment="", files=()):
+    def do_answer(self, key, choice="", comment="", files=(), folder=""):
         with self.state:
-            box = self.pending
-            require(box and box["cp"]["key"] == key, "That question is no longer open.")
+            open_ones = [
+                b
+                for f, b in self.pending.items()
+                if b["cp"]["key"] == key and (not folder or f == Path(folder))
+            ]
+            require(len(open_ones) == 1, "That question is no longer open.")
+            box = open_ones[0]
             if choice:
                 require(choice in [o[0] for o in box["cp"]["options"]], "Unknown answer.")
                 comment = str(comment or "").strip()
@@ -607,10 +677,12 @@ class Bridge:
             box["event"].set()  # without a choice the review pauses here
         return True
 
-    def do_stop(self):
+    def do_stop(self, folder=""):
         with self.state:
-            require(self.job, "Nothing is running.")
-            self.job["cancel"].set()
+            jobs = [j for j in self.jobs.values() if not folder or j["folder"] == Path(folder)]
+            require(jobs, "Nothing is running.")
+            require(len(jobs) == 1, "Choose which review to stop.")
+            jobs[0]["cancel"].set()
         return True
 
     def do_queue(self, run=False, remove=""):
@@ -618,10 +690,10 @@ class Bridge:
             if remove:
                 self.queue = [x for x in self.queue if str(x) != remove]
             if run:
-                require(self.queue and not self.job, "Nothing is waiting in the queue.")
-                self.begin(self.queue.pop(0))
+                require(self.queue, "Nothing is waiting in the queue.")
+                require(self.advance(), "It starts when the running review of that project ends.")
             self.queued()
-            return dict(waiting=[str(x) for x in self.queue], busy=bool(self.job))
+            return dict(waiting=[str(x) for x in self.queue], busy=bool(self.jobs), running=self.running())
 
     # ---------- results ----------
     def do_run(self, folder):
@@ -681,6 +753,8 @@ class Bridge:
             finished=s.get("finished"),
             live=self.live(folder),
             queued=folder in self.queue,
+            elsewhere=self.elsewhere(folder, s),
+            pause=s.get("pause") if self.live(folder) else None,
             done=done,
             planned=planned,
             files=self.files(folder),
@@ -790,13 +864,14 @@ class Bridge:
     def shutdown(self):
         self.closing = True
         with self.state:
-            job = self.job
-            if job:
+            jobs = list(self.jobs.values())
+            for job in jobs:
                 job["cancel"].set()
             if self.helper:
                 self.helper.set()
-        if job:
-            job["thread"].join(20)
+        end = time.time() + 20
+        for job in jobs:
+            job["thread"].join(max(0.1, end - time.time()))
         end = time.time() + 5
         while self.helper and time.time() < end:  # let it close the client it started
             time.sleep(0.1)

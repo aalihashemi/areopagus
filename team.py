@@ -463,6 +463,19 @@ def lock(store):
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
+def held(store):
+    """A review of this project is running, in this program or another one."""
+    if not (store / "run.lock").is_file():
+        return False
+    try:
+        with lock(store):
+            return False
+    except Stop:
+        return True
+    except OSError:
+        return False
+
+
 def newrun(store, c, ident=None):
     seq, text, seed = prepare(store.parent, c)
     ident = ident or datetime.datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6]

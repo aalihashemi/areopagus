@@ -244,9 +244,15 @@ def reason(raw):
                 "exceeded your",
                 "credit balance",
                 "out of credits",
+                "hit your",  # "You've hit your session limit", "weekly limit", "Opus limit", "usage limit"
+                "limit reached",
+                "out of usage",
+                "usage credits",
+                "spend limit",
                 "429 too many",
             ],
         ),
+        ("a busy service", ["overloaded", "high load", "temporarily limiting requests"]),
         (
             "network or service connection",
             [
@@ -304,6 +310,17 @@ def reason(raw):
     return next(
         (s for s, keys in tests if any(k in low for k in keys)), "client did not complete the request"
     )
+
+
+def resets(why, raw):
+    """The request was refused for now and goes through later without the owner doing anything."""
+    if why == "a busy service":
+        return True
+    low = raw.lower()
+    pay = ("spend limit", "credit balance", "billing", "usage credits", "out of credits")
+    if any(x in low for x in pay) and not re.search(r"resets|try again", low):
+        return False
+    return why == "usage, credits or rate limit"
 
 
 def managed_offline():
@@ -653,6 +670,7 @@ def decode(name, rc, out, err, native, session, codes=()):
             event = json.loads(out)
         except ValueError:
             event = {}
+            errors.append(out[-600:])
         if isinstance(event, dict):
             ok = event.get("subtype") == "success" and not event.get("is_error", True)
             body = event.get("result", "")
@@ -737,6 +755,12 @@ def decode(name, rc, out, err, native, session, codes=()):
             why = "saved session unavailable. Resume with project transcript recovery"
         e = Stop(f"{name.title()} stopped ({rc}) — {why}.")
         e.retry = why in ("network or service connection", "client did not complete the request")
+        e.limit = resets(why, raw)
+        said = [x.strip() for x in raw.splitlines() if x.strip()]
+        said = [x for x in said if re.search(r"limit|credit|quota|resets?\b|try again|load", x, re.I)] or said
+        e.said = re.sub(r"\s+", " ", said[0])[:200] if said else ""
+        if e.said and why == "client did not complete the request":
+            e.args = (f"{name.title()} stopped ({rc}): {e.said}",)
         raise e
     if native:
         key = sid(key)

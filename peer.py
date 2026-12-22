@@ -28,6 +28,8 @@ PASTE_LIMIT = (
     300_000  # characters of project text in every request; members open longer selections themselves
 )
 MAX_FILES = 100
+LIMIT_WAIT = 600  # seconds between tries while a usage limit holds
+LIMIT_LONGEST = 12 * 3600  # then the review stops and can be resumed
 RETRY_WAIT = 30  # seconds before a request that failed on the connection is sent once more
 OPEN_LIST = "FILES TO OPEN YOURSELF."
 CONTROL = (
@@ -599,6 +601,7 @@ class Run:
         self.cancel = cancel
         self.redo = redo or threading.Event()
         self.brief = ""
+        self.waiting = {}  # request -> when it first met a usage limit
         self.textonly = set()  # members that go on without opening files, by the owner's choice
         self.ask = ask
         self.service = None
@@ -665,7 +668,29 @@ class Run:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             require(not self.cancel.is_set(), "Paused before the next request.")
+            if self.redo.is_set():  # the owner sent a comment and wants the step now
+                return
             time.sleep(0.1)
+
+    def wait_for_limit(self, key, name, e):
+        """A plan limit or a busy service ends by itself, so keep the review alive and try again later."""
+        begin = self.waiting.setdefault(key, time.monotonic())
+        if time.monotonic() - begin > LIMIT_LONGEST:
+            raise e
+        said = getattr(e, "said", "") or str(e)
+        if time.monotonic() - begin < 1:
+            self.log(
+                f"{self.name(name)} has to wait: {said} Trying again every {LIMIT_WAIT // 60} minutes. Stop ends the wait"
+            )
+        nxt = datetime.datetime.now().astimezone() + datetime.timedelta(seconds=LIMIT_WAIT)
+        self.s["attempts"].pop()  # refused before any work, so it does not count as a try
+        self.s["pause"] = dict(name=self.name(name), said=said, next=nxt.isoformat(timespec="seconds"))
+        self.save()
+        try:
+            self.pause(LIMIT_WAIT)
+        finally:
+            self.s.pop("pause", None)
+            self.save()
 
     def call(self, key, name, prompt, least=80, again=False, **options):
         if key in self.done:
@@ -701,6 +726,10 @@ class Run:
                 self.redo.clear()
                 self.log("Restarting this step with your comment")
                 return self.call(key, name, template, least, **options)
+            if getattr(e, "limit", False):
+                self.wait_for_limit(key, name, e)
+                self.redo.clear()
+                return self.call(key, name, template, least, again=again, **options)
             if again or not getattr(e, "retry", False):
                 raise
             self.log(f"{e} Trying once more in {RETRY_WAIT} seconds")

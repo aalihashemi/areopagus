@@ -40,18 +40,19 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
 #project{text-align:left;width:100%;background:var(--ridge)}
 #project b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #project span{display:block;font-size:13px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+#others{flex:none;display:flex;flex-direction:column;gap:2px;margin:0 -6px;padding:0 6px}#others[hidden]{display:none}#others .cap{padding:0 9px}
 #runs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin:0 -6px;padding:0 6px}
-#runs button{width:100%;text-align:left;border-color:transparent;display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 9px;padding:8px 9px;font-weight:400}
-#runs button[aria-current=true]{background:var(--rise)}
-#runs i{width:11px;height:11px;border-radius:50%;margin-top:6px;border:2px solid var(--soft)}
-#runs i.complete{background:var(--soft)}#runs i.live{background:#55bfa6;border-color:#55bfa6;animation:breathe 1.8s ease-in-out infinite}
-#runs i.asks{background:var(--gold);border-color:var(--gold)}
-#runs b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#runs small{grid-column:2;font-size:13px;color:var(--soft)}
+:is(#runs,#others) button{width:100%;text-align:left;border-color:transparent;display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 9px;padding:8px 9px;font-weight:400}
+:is(#runs,#others) button[aria-current=true]{background:var(--rise)}
+:is(#runs,#others) i{width:11px;height:11px;border-radius:50%;margin-top:6px;border:2px solid var(--soft)}
+:is(#runs,#others) i.complete{background:var(--soft)}:is(#runs,#others) i.live{background:#55bfa6;border-color:#55bfa6;animation:breathe 1.8s ease-in-out infinite}
+:is(#runs,#others) i.asks{background:var(--gold);border-color:var(--gold)}
+:is(#runs,#others) b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}:is(#runs,#others) small{grid-column:2;font-size:13px;color:var(--soft)}
 #tools{display:flex;flex-wrap:wrap;gap:2px;border-top:1px solid var(--line);padding-top:8px}#tools button{font-size:14px}
 #main{display:flex;flex-direction:column;min-height:0;overflow-y:auto}
 #notice{background:var(--rise);padding:10px clamp(16px,3vw,32px)}
 @keyframes breathe{50%{opacity:.35}}
-@media(max-width:820px){#app{display:block;height:auto}#main{overflow:visible}#side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 16px;gap:10px}#project{padding:5px 14px;grid-column:1/-1}#runs{grid-column:1/-1;flex-direction:row;overflow-x:auto;gap:6px;margin:0;padding:0}#runs button{flex:0 0 auto;width:auto;max-width:270px}#brand{font-size:21px}#tools{grid-row:1;grid-column:2;border:0;padding:0}#tools button{padding-inline:8px}}
+@media(max-width:820px){#app{display:block;height:auto}#main{overflow:visible}#side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:12px 16px;gap:10px}#project{padding:5px 14px;grid-column:1/-1}#others{grid-column:1/-1;margin:0;padding:0}#runs{grid-column:1/-1;flex-direction:row;overflow-x:auto;gap:6px;margin:0;padding:0}#runs button{flex:0 0 auto;width:auto;max-width:270px}#brand{font-size:21px}#tools{grid-row:1;grid-column:2;border:0;padding:0}#tools button{padding-inline:8px}}
 @media(max-width:520px){#tools{grid-row:auto;grid-column:1/-1}#brand{grid-column:1/-1}}
 </style>
 <div id="app">
@@ -60,6 +61,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
     <button id="project"><b>Choose a project folder</b><span></span></button>
     <button id="continue" class="go">Continue project</button>
     <button id="new">Setup for the next round</button>
+    <nav id="others" aria-label="Other projects at work" hidden></nav>
     <nav id="runs" aria-label="Reviews in this project"></nav>
     <div id="tools"><button id="t-models" class="bare">Models</button><button id="t-accounts" class="bare">Check accounts</button><button id="t-engine" class="bare">Engine</button></div>
   </aside>
@@ -441,8 +443,9 @@ class Engine {
 // ---------- sample review shown outside the installed app ----------
 const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
 const SAMPLE = {
+  running: [{ folder: "sample-1", root: ROOT, project: "Sample project", title: "Library roof garden proposal", asks: true }, { folder: "sample-9", root: "/reading", project: "Reading club app", title: "System architecture", asks: false }],
   hello: {
-    protocol: 5, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
+    protocol: 6, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
     checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
     choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]], gemini: [["Gemini 4 Neon", "gemini-4-neon"], ["Gemini 4 Carbon", "gemini-4-carbon"]] },
     efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"], gemini_effort: ["", "low", "medium", "high", "xhigh"] },
@@ -527,10 +530,10 @@ const sampleEngine = {
 
 // ---------- state ----------
 let desktop = null, engine = null;
-const S = { view: "", root: "", name: "", runs: [], profiles: [], run: null, stage: 0, pinned: false, tab: "", reply: "", ask: null, waiting: [], busy: false, lines: {}, config: null };
+const S = { view: "", root: "", name: "", runs: [], profiles: [], run: null, stage: 0, pinned: false, tab: "", reply: "", asks: {}, waiting: [], running: [], busy: false, lines: {}, config: null };
 const call = (cmd, args) => engine.call(cmd, args);
 const sameRun = f => S.run && S.run.folder === f;
-const asks = f => S.ask && S.ask.folder === f;
+const asks = f => S.asks[f]; // the open question of a review; several projects can have one at the same time
 
 function show(view) {
   if (S.view !== view) { scrollTo(0, 0); $("main").scrollTop = 0; }
@@ -542,7 +545,8 @@ function show(view) {
 
 // ---------- side bar ----------
 function statusWord(r) {
-  if (asks(r.folder)) return S.ask.key.startsWith("s0.") ? "needs your answer" : "needs your vote";
+  if (asks(r.folder)) return asks(r.folder).key.startsWith("s0.") ? "needs your answer" : "needs your vote";
+  if (r.elsewhere) return `working in another window, ${r.done} of about ${r.planned}`;
   if (r.live) return `working, ${r.done} of about ${r.planned}`;
   if (r.queued || S.waiting.includes(r.folder)) return "in the queue";
   if (r.status === "complete") return "complete";
@@ -553,6 +557,9 @@ function statusWord(r) {
 function renderRuns() {
   const p = $("project");
   p.children[0].textContent = S.name || "Choose a project folder"; p.children[1].textContent = S.root ? `\u200e${S.root}\u200e` : ""; p.title = S.root;
+  const others = S.running.filter(x => x.root !== S.root);
+  $("others").hidden = !others.length;
+  put($("others"), h("span", { class: "cap", text: "Other projects at work" }), others.map(x => h("button", { onclick: guard(() => switchTo(x)) }, h("i", { class: x.asks ? "asks" : "live" }), h("b", { text: x.project }), h("small", { text: `${x.title === x.project ? "" : x.title + " · "}${x.asks ? "needs your answer" : "working"}` }))));
   put($("runs"), ...(S.runs.length ? S.runs.map(r => h("button", { "aria-current": S.view === "run" && sameRun(r.folder) ? "true" : null, onclick: guard(() => openRun(r.folder)) },
     h("i", { class: asks(r.folder) ? "asks" : r.live ? "live" : r.status === "complete" ? "complete" : "" }), h("b", { text: r.title }), h("small", { text: `${when(r.created)}${r.created ? " · " : ""}${statusWord(r)}` }))) : [h("p", { class: "soft small", style: "padding:6px", text: S.root ? "No reviews in this project yet." : "Choose a folder to see its reviews." })]));
 }
@@ -562,6 +569,10 @@ async function openProject(root) {
   Object.assign(S, { root: d.root, name: d.name, runs: d.runs, profiles: d.profiles });
   if (!engine.sample) store.set("root", d.root);
   renderRuns(); renderProfiles();
+}
+async function switchTo(x) {
+  if (engine.sample) return toast("This is a sample. In the installed app this opens the other project."); // each project keeps its own reviews and its own setup for the next round
+  await openProject(x.root); await loadConfig(await projectConfig()); await openRun(x.folder);
 }
 async function chooseProject() {
   if (engine.sample) return toast("This is a sample. Choose your own folders in the installed app.");
@@ -852,7 +863,7 @@ const VERB = { draft: "is writing a draft", review: "is judging the versions bli
 const stageOf = key => Number.parseInt(key.slice(1), 10) - 1; // the briefing is stage -1
 function currentStage(r) {
   if (!r.peer) return 0;
-  const key = (S.ask && asks(r.folder) && S.ask.key) || r.current?.key || r.replies.at(-1)?.key;
+  const key = asks(r.folder)?.key || r.current?.key || r.replies.at(-1)?.key;
   return key ? Math.min(stageOf(key), r.stages.length - 1) : 0;
 }
 async function openRun(folder, keep) {
@@ -872,7 +883,7 @@ function briefStations(r) {
   out.push(["Reading", [...r.council.map(m => peb("s0.read." + m.id, m.id)), ...again.map(x => peb(x, x.split(".")[2]))]]);
   const briefs = [...new Set(["s0.brief", ...have.map(x => x.key), now])].filter(x => x.startsWith("s0.brief"));
   out.push(["Brief", briefs.map(x => peb(x, r.lead[0]))]);
-  const mine = [...Object.keys(r.owner), asks(r.folder) ? S.ask.key : ""].filter(x => /^s0\.(owner|files)/.test(x));
+  const mine = [...Object.keys(r.owner), asks(r.folder)?.key || ""].filter(x => /^s0\.(owner|files)/.test(x));
   out.push(["Agreed", mine.map(x => ({ key: x, name: "you", reply: r.owner[x], now: !r.owner[x] })), r.files.includes("Brief.md")]);
   return out;
 }
@@ -882,7 +893,7 @@ function stations(r, k) {
   const all = r.council.map(m => m.id), draft = r.council.filter(m => m.role === "draft").map(m => m.id);
   const peb = (key, name, o = {}) => { const x = have[p + key], now = r.live && r.current?.key === p + key; return { key: p + key, name: x?.name || (now && r.current.name) || name, reply: x, now, ...o }; };
   const seen = key => have[p + key] || r.current?.key === p + key;
-  const vote = key => ({ key: p + key, name: "you", reply: r.owner[p + key], now: asks(r.folder) && S.ask.key === p + key });
+  const vote = key => ({ key: p + key, name: "you", reply: r.owner[p + key], now: asks(r.folder)?.key === p + key });
   const votes = keys => keys.map(vote).filter(v => v.reply || v.now);
   const out = [];
   if (st.quick) {
@@ -946,12 +957,15 @@ function drawHill() {
   put(svg, ...kids);
 }
 function stateOf(r) {
+  const ahead = engine.hello.protocol >= 6 ? S.running.some(x => x.root === S.root) || S.running.length >= (engine.most || 1) : S.busy; // something this one has to wait for
   const again = text => h("button", { class: "go", text, onclick: guard(() => resume(r.folder)) });
-  const stop = h("button", { text: "Stop", onclick: guard(async () => { await call("stop"); $("s-title").textContent = "Stopping"; $("s-sub").textContent = "Finished replies are kept."; }) });
-  if (asks(r.folder)) return S.ask.key.startsWith("s0.") ? ["Your answer is needed", "Nobody drafts anything until you answer below.", [stop]] : ["Your vote is needed", "The council waits below.", [stop]];
+  const stop = h("button", { text: "Stop", onclick: guard(async () => { await call("stop", engine.hello.protocol >= 6 ? { folder: r.folder } : {}); $("s-title").textContent = "Stopping"; $("s-sub").textContent = "Finished replies are kept."; }) });
+  if (r.elsewhere) return ["Running in another window", "Open that Areopagus window to follow it, answer it or stop it. This page shows what is saved.", []];
+  if (r.pause) return [`Waiting for ${r.pause.name}`, `${r.pause.said.replace(/[.\s]*$/, "")}. Next try at ${new Date(r.pause.next).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Keep this window open.`, [stop]];
+  if (asks(r.folder)) return asks(r.folder).key.startsWith("s0.") ? ["Your answer is needed", "Nobody drafts anything until you answer below.", [stop]] : ["Your vote is needed", "The council waits below.", [stop]];
   if (r.live && r.current) return [`${seat(r, r.current.name).name} ${VERB[r.current.key.split(".")[1].replace(/\d+$/, "")] || "is working"}`, "elapsed", [stop]];
   if (r.live) return ["Preparing the next request", "Keep this window open while it runs.", [stop]];
-  if (S.waiting.includes(r.folder) || r.queued) return ["In the queue", S.busy ? "It starts when the review before it ends." : "The queue is paused.", [S.busy ? null : h("button", { class: "go", text: "Run the queue", onclick: guard(() => call("queue", { run: true })) }), h("button", { text: "Remove", onclick: guard(async () => { await call("queue", { remove: r.folder }); }) })]];
+  if (S.waiting.includes(r.folder) || r.queued) return ["In the queue", ahead ? "It starts when the review before it ends." : "The queue is paused.", [ahead ? null : h("button", { class: "go", text: "Run the queue", onclick: guard(() => call("queue", { run: true })) }), h("button", { text: "Remove", onclick: guard(async () => { await call("queue", { remove: r.folder }); }) })]];
   if (r.status === "complete") return ["Complete", r.finished ? `Finished ${when(r.finished)}.` : "One agreed final.", [h("button", { class: "go", text: "Follow up", onclick: guard(() => followUp(r.folder)) })]];
   if (!r.peer) return ["Stopped", "This review uses the older turn modes. Resume it in the desktop window.", []];
   if (r.status === "waiting") return ["Paused for your vote", r.reason, [again("Open the question")]];
@@ -1003,7 +1017,7 @@ async function sendGuide(restart) {
   box.value = ""; toast(d.restarted ? "Sent. The current step starts again with your comment." : "Sent. The next request carries it."); await openRun(r.folder, true);
 }
 function renderBallot() {
-  const b = $("ballot"), a = S.ask && sameRun(S.ask.folder) ? S.ask : null;
+  const b = $("ballot"), a = S.run && asks(S.run.folder);
   if (!a) { b.hidden = true; b.dataset.key = ""; put(b); return; }
   if (b.dataset.key === a.folder + a.key) return; // keep what the person is writing
   b.dataset.key = a.folder + a.key; b.hidden = false;
@@ -1023,7 +1037,7 @@ function renderBallot() {
     if (choice === "revise" && !note.value.trim() && !got.some(x => x.other)) { note.focus(); return toast("Write what should change first."); }
     if (choice === "continue" && !first && !sure && got.some(x => x.other) && a.options.some(o => o[0] === "revise"))
       return dialog("Your answers change the result", h("p", { text: "You chose something other than their recommendation. Accepting keeps this text as it is and passes your answers on to later stages." }), [h("button", { type: "button", text: "Accept as it is", onclick: () => { $("dlg").close(); answer("continue", true); } }), h("button", { type: "submit", class: "go", text: "Revise with my answers" })], () => { $("dlg").close(); answer("revise"); });
-    await call("answer", { key: a.key, choice, comment: choice ? comment : "", ...(files.length ? { files: [...share.querySelectorAll("input:checked")].map(x => x.value) } : {}) });
+    await call("answer", { ...(engine.hello.protocol >= 6 ? { folder: a.folder } : {}), key: a.key, choice, comment: choice ? comment : "", ...(files.length ? { files: [...share.querySelectorAll("input:checked")].map(x => x.value) } : {}) });
   });
   const text = a.summary.replace(/^# .*\n/, "").replace(qs.length ? /^## Questions for you[^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/m : /^$(?!)/, "");
   put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), qs.length ? asked : null, files.length ? share : null, doc(text, true),
@@ -1093,12 +1107,12 @@ function refreshSoon(folder) {
 }
 function notify(body) { if (desktop?.notification && !document.hasFocus()) desktop.notification.show({ body: body.slice(0, 300) }).catch(() => {}); }
 function onEvent(m) {
-  const title = f => S.runs.find(r => r.folder === f)?.title || "A review";
+  const title = f => S.runs.find(r => r.folder === f)?.title || S.running.find(r => r.folder === f)?.title || "A review";
   if (m.event === "line") { (S.lines[m.folder] ||= []).push(`${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}  ${m.text.replace(/\s*•\s*/g, ", ")}`); if (S.tab === "log" && sameRun(m.folder) && $("log")) $("log").textContent = S.lines[m.folder].join("\n"); refreshSoon(m.folder); }
-  else if (m.event === "ask") { S.ask = m; S.pinned = false; notify(`${m.title}. Your vote is needed.`); if (S.view !== "run" || !sameRun(m.folder)) toast(`${title(m.folder)} needs your vote. Open it from the list.`); refreshSoon(m.folder); }
-  else if (m.event === "closed") { S.ask = null; renderBallot(); refreshSoon(m.folder); }
+  else if (m.event === "ask") { S.asks[m.folder] = m; if (sameRun(m.folder)) S.pinned = false; notify(`${m.title}. Your vote is needed.`); if (S.view !== "run" || !sameRun(m.folder)) toast(`${title(m.folder)} needs your vote. Open it from the list.`); refreshSoon(m.folder); }
+  else if (m.event === "closed") { delete S.asks[m.folder]; renderBallot(); refreshSoon(m.folder); }
   else if (m.event === "started") { S.busy = true; refreshSoon(m.folder); }
-  else if (m.event === "queue") { S.waiting = m.waiting; S.busy = m.busy; refreshSoon(); }
+  else if (m.event === "queue") { S.waiting = m.waiting; S.busy = m.busy; S.running = m.running || []; refreshSoon(); }
   else if (m.event === "done") {
     if (sameRun(m.folder)) { S.tab = ""; S.reply = ""; }
     if (m.error) (S.lines[m.folder] ||= []).push(m.error);
@@ -1114,10 +1128,11 @@ async function connect(state = {}) {
   const folder = store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
   if (!folder) return engineSettings("");
   gate("Waking the council", [h("p", { class: "soft", text: "Starting the engine on this computer." })], []);
-  engine = new Engine(desktop, onEvent, why => { engine.p = null; S.ask = null; gate("The engine stopped", [h("p", { text: why }), h("p", { class: "soft", text: "Finished replies are saved. A stopped review can be resumed from the list." })], h("button", { class: "go", text: "Start it again", onclick: () => connect() })); });
+  engine = new Engine(desktop, onEvent, why => { engine.p = null; S.asks = {}; S.running = []; gate("The engine stopped", [h("p", { text: why }), h("p", { class: "soft", text: "Finished replies are saved. A stopped review can be resumed from the list." })], h("button", { class: "go", text: "Start it again", onclick: () => connect() })); });
   try { await engine.start(folder, python); }
   catch (e) { return engineSettings(e.message); }
   store.set("engine", folder);
+  if (engine.hello.protocol >= 6) engine.most = await call("parallel"); // this page can show several projects at work
   const root = state.root || store.get("root") || engine.hello.recent[0] || "";
   if (root) try { await openProject(root); } catch (e) { toast(e.message); }
   await loadConfig(await projectConfig());
@@ -1142,7 +1157,7 @@ function drawIcon() {
   return c.toDataURL("image/png");
 }
 function startSample() {
-  engine = sampleEngine; S.ask = SAMPLE.ask; S.busy = true;
+  engine = sampleEngine; S.asks = { [SAMPLE.ask.folder]: SAMPLE.ask }; S.busy = true; S.running = SAMPLE.running;
   return openProject(ROOT).then(() => loadConfig(freshConfig())).then(() => openRun("sample-1"));
 }
 async function sampleNotice() {
