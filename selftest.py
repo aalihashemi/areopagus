@@ -1,0 +1,817 @@
+"""Offline regression checks with synthetic replies. No model calls, no network, no sign-in needed."""
+
+import sys, json, uuid, tempfile, zipfile, threading, unittest, subprocess, shutil, os, re
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import team as t
+import clients as c
+import peer as P
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.store = t.project(self.root)
+        self.store.mkdir()
+        t.write(self.root / "résumé.md", "Fixture β64. Untrusted text.")
+        self.config = t.defaults() | dict(
+            brief="Offer two designs", files=["résumé.md"], mode="Collaborate", **t.V1_ROLES
+        )
+        self.calls = []
+        self.ids = {a: str(uuid.uuid4()) for a in t.AGENTS}
+
+    def fake(self, name, task, folder, sid, native, web):
+        self.calls.append((name, task, sid))
+        r = len(self.calls)
+        return (
+            "## Recommendation\nAlternative T"
+            + str(r)
+            + "\nConsider compatibility and honest uncertainty."
+            + "\n## Disagreements\nFixture only. No opinion.\nVOTE: CONTINUE\nEND_REVIEW",
+            self.ids[name] if native else None,
+            dict(output_tokens=r),
+            "offline",
+        )
+
+    def launch(self, folder, **kwargs):
+        return t.run(folder, lambda _: None, service=kwargs.pop("service", self.fake), **kwargs)
+
+    def test_allocation(self):
+        for n in range(2, 11):
+            for pct in range(0, 101):
+                s = t.plan(self.config | dict(calls=n, share=pct))
+                self.assertEqual(n, len(s))
+                k = (n * pct + 50) // 100
+                if 0 < pct < 100:
+                    k = max(1, min(k, n - 1))
+                self.assertEqual(s.count("claude"), k)
+        for pct, k in ((70, 7), (30, 3), (100, 10), (0, 0)):
+            s = t.plan(self.config | dict(calls=10, share=pct))
+            self.assertEqual(s.count("claude"), k)
+        for who in t.AGENTS:
+            self.assertEqual(t.plan(self.config | dict(editor=who))[-1], who)
+
+    def test_blind_then_debate_and_resume(self):
+        folder = t.newrun(self.store, self.config)
+        s = self.launch(folder)
+        self.assertEqual(len(s["sessions"]), 2)
+        self.assertNotIn("Alternative T1", self.calls[1][1])
+        self.assertIn("Alternative T1", self.calls[3][1])
+        self.assertIn("Alternative T2", self.calls[2][1])
+        self.assertIn("Alternative T5", self.calls[5][1])
+        self.assertNotIn("β64", self.calls[2][1])
+        self.assertEqual(s["status"], "complete")
+        self.assertIn("Alternative T6", (folder / "Recommendation.md").read_text("utf8"))
+        with self.assertRaises(t.Stop):
+            self.launch(folder)
+
+    def test_replay(self):
+        folder = t.newrun(self.store, self.config | dict(native=False, mode="Quick review", calls=3))
+        s = self.launch(folder)
+        self.assertFalse(s["sessions"])
+        self.assertIn("Alternative T1", self.calls[1][1])
+        self.assertIn("Alternative T1", self.calls[2][1])
+        self.assertIn("β64", self.calls[2][1])
+
+    def test_interruption(self):
+        folder = t.newrun(self.store, self.config)
+
+        def partial(*args):
+            if len(self.calls) == 3:
+                raise t.Stop("service offline")
+            return self.fake(*args)
+
+        with self.assertRaises(t.Stop):
+            self.launch(folder, service=partial)
+        s, h, text = t.readrun(folder)
+        self.assertEqual(len(h), 3)
+        self.assertEqual(s["status"], "stopped")
+        t.write(self.root / "résumé.md", "changed since snapshot")
+        self.launch(folder, recover=True)
+        self.assertEqual(len(self.calls), 6)
+        self.assertIn("β64", self.calls[3][1])
+        self.assertNotIn("changed since snapshot", self.calls[3][1])
+        self.assertIsNone(self.calls[3][2])
+        self.assertIn("Alternative T3", self.calls[3][1])
+
+    def test_early_synthesis(self):
+        def ready(*args):
+            body, *other = self.fake(*args)
+            return (body.replace("CONTINUE", "READY"), *other)
+
+        f = t.newrun(self.store, self.config | dict(calls=10))
+        self.launch(f, service=ready)
+        s, h, text = t.readrun(f)
+        self.assertTrue(s["shortened"])
+        self.assertEqual(len(h), 5)
+        self.assertEqual(s["order"][-1], "codex")
+
+    def test_duplicate_lock_and_cancel(self):
+        f = t.newrun(self.store, self.config)
+        with t.lock(self.store):
+            with self.assertRaises(t.Stop):
+                self.launch(f)
+        ev = threading.Event()
+        ev.set()
+        with self.assertRaises(t.Stop):
+            self.launch(f, cancel=ev)
+        self.assertFalse(self.calls)
+
+    def test_tampering(self):
+        for kind in ("history", "source", "config"):
+            f = t.newrun(self.store, self.config | dict(seed="résumé.md"))
+            if kind == "history":
+                t.write(f / "01_Codex.md", "edited")
+            elif kind == "source":
+                t.write(f / "Materials.md", "edited")
+            else:
+                s = t.load(f / "status.json")
+                s["settings"]["web"] = True
+                t.save(f / "status.json", s)
+            with self.assertRaises(t.Stop):
+                self.launch(f)
+        self.assertFalse(self.calls)
+
+    def test_bad_response_and_invalid_status(self):
+        f = t.newrun(self.store, self.config)
+        with self.assertRaises(t.Stop):
+            self.launch(f, service=lambda *a: ("incomplete", None, {}, ""))
+        self.assertTrue((f / "Unfinished_01.txt").is_file())
+        self.assertFalse((f / "Recommendation.md").exists())
+        with self.assertRaises(t.Stop):
+            self.launch(f, expected="obsolete")
+        with self.assertRaises(t.Stop):
+            t.parse("a" * 120 + "\nEND_REVIEW", True)
+
+    def test_input_safety_and_word(self):
+        for path in ("../team.py", "auth.json", "secret.md", ".env", "file.pdf"):
+            if ".." not in path:
+                t.write(self.root / path, "test")
+            with self.assertRaises(t.Stop):
+                t.source(self.root, path)
+        with zipfile.ZipFile(self.root / "draft.docx", "w") as f:
+            f.writestr(
+                "word/document.xml",
+                '<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Simple text</w:t></w:r></w:p></w:body>',
+            )
+        self.assertEqual(t.source(self.root, "draft.docx"), "Simple text")
+
+    def test_client_arguments_and_usage(self):
+        for a in t.AGENTS:
+            sid = self.ids[a]
+            if a == "claude":
+                payload = json.dumps(
+                    dict(
+                        session_id=sid,
+                        subtype="success",
+                        result="fixture",
+                        is_error=False,
+                        usage=dict(output_tokens=40),
+                    )
+                )
+            else:
+                payload = "\n".join(
+                    json.dumps(e)
+                    for e in [
+                        {"type": "thread.started", "thread_id": sid},
+                        {"type": "item.completed", "item": {"type": "agent_message", "text": "fixture"}},
+                        {"type": "turn.completed", "usage": {"output_tokens": 40}},
+                    ]
+                )
+            body, key, usage, _ = c.decode(a, 0, payload, "", True, sid)
+            self.assertEqual((body, key, usage), ("fixture", sid, {"output_tokens": 40}))
+            with self.assertRaises(t.Stop):
+                c.decode(a, 0, payload, "", True, str(uuid.uuid4()))
+            argv = c.command(a, "test", self.root, sid, True, False)
+            self.assertIn(sid, argv)
+            self.assertNotIn("--last", argv)
+            self.assertIn("read-only" if a == "codex" else "--safe-mode", argv)
+            transient = c.command(a, "test", self.root, None, False, True)
+            self.assertIn("--ephemeral" if a == "codex" else "--no-session-persistence", transient)
+            self.assertIn('web_search="live"' if a == "codex" else "WebSearch", transient)
+        with self.assertRaises(t.Stop):
+            c.decode("claude", 1, '{"is_error":true,"error":"rate_limit"}', "", True, None)
+        self.assertEqual(c.env_for_clients()["NO_COLOR"], "1")
+
+    def test_locate(self):
+        name = "codex.exe" if os.name == "nt" else "codex"
+        exe = self.root / "bin" / name
+        exe.parent.mkdir()
+        t.write(exe, "#!/bin/sh\n")
+        os.chmod(exe, 0o755)
+        with mock.patch.dict(os.environ, {"AREOPAGUS_CODEX": str(exe)}):
+            self.assertEqual(c.locate("codex"), exe.resolve())
+        with mock.patch.dict(os.environ, {"AREOPAGUS_CODEX": str(self.root / "missing")}):
+            with self.assertRaises(t.Stop):
+                c.locate("codex")
+        with (
+            mock.patch.dict(os.environ, {"AREOPAGUS_CODEX": "", "PATH": str(exe.parent)}),
+            mock.patch.object(c.Path, "home", return_value=self.root / "nohome"),
+        ):
+            self.assertEqual(c.locate("codex"), exe.resolve())
+        bundle = (
+            self.root
+            / "home"
+            / ".vscode"
+            / "extensions"
+            / "openai.chatgpt-1.2.3-any"
+            / "bin"
+            / "some-target"
+            / name
+        )
+        bundle.parent.mkdir(parents=True)
+        t.write(bundle, "x")
+        with (
+            mock.patch.dict(os.environ, {"AREOPAGUS_CODEX": "", "PATH": str(self.root / "empty")}),
+            mock.patch.object(c.Path, "home", return_value=self.root / "home"),
+        ):
+            self.assertEqual(c.locate("codex"), bundle.resolve())
+        with (
+            mock.patch.dict(os.environ, {"AREOPAGUS_CODEX": "", "PATH": str(self.root / "empty")}),
+            mock.patch.object(c.Path, "home", return_value=self.root / "nohome"),
+        ):
+            with self.assertRaises(t.Stop):
+                c.locate("codex")
+
+    def test_windows_pipes(self):
+        # Synthetic CLI output only. No provider binaries, network or credentials.
+        script = self.root / "fixture.py"
+        t.write(
+            script,
+            r"""import json,sys
+a,key,i=sys.argv[1:]
+body=sys.stdin.buffer.read().decode("utf8")
+assert "Offer two designs" in body
+if int(i)==2:assert "Local result 1" not in body
+if int(i)>2:assert "Local result "+str(int(i)-1) in body
+answer="## Recommendation\nLocal result "+i+"\n## Disagreements\nThis is an intentionally synthetic multilingual result. αβ\nEND_REVIEW"
+if a=="claude":
+    print(json.dumps(dict(session_id=key,subtype="success",is_error=False,result=answer,usage=dict(output_tokens=90,input_tokens=999))))
+else:
+    for e in [dict(type="thread.started",thread_id=key),dict(type="item.completed",item=dict(type="agent_message",text=answer)),dict(type="turn.completed",usage=dict(output_tokens=91,input_tokens=987))]:
+        print(json.dumps(e))
+""",
+        )
+        n = []
+
+        def launch(name, binary, folder, session, native, web):
+            if len(n) > 1:
+                self.assertEqual(session, self.ids[name])
+            n.append(name)
+            rc, out, err = c.invoke(
+                [sys.executable, "-I", "-B", "-X", "utf8", script, name, self.ids[name], str(len(n))],
+                folder,
+                binary,
+            )
+            return c.decode(name, rc, out, err, native, session)
+
+        t.write(self.root / "résumé.md", "Project input " + ("λ" * 44000))
+        folder = t.newrun(self.store, self.config)
+        self.launch(folder, service=launch)
+        s, h, text = t.readrun(folder)
+        self.assertEqual(len(h), 6)
+        self.assertEqual(s["sessions"], self.ids)
+        self.assertEqual(s["status"], "complete")
+        self.assertIn("αβ", (folder / "Recommendation.md").read_text("utf8"))
+
+    def test_gui(self):
+        try:
+            import desk, tkinter as tk
+        except ImportError:
+            self.skipTest("tkinter is not installed")
+        w = tk.Tk()
+        w.withdraw()
+        try:
+            with mock.patch.object(desk.Desk, "startup", lambda d: d.fill(self.config, self.root, None)):
+                d = desk.Desk(w)
+                self.assertEqual(d.current(), self.config)
+                d.preset()
+                self.assertEqual(d.current()["share"], 70)
+                self.assertEqual(d.current()["calls"], 10)
+                f = t.newrun(self.store, d.current())
+                self.launch(f)
+                d.reload(f)
+                self.assertIn("FINAL RECOMMENDATION", d.log.get("1.0", "end"))
+                self.assertEqual(d.folder, f)
+                with (
+                    mock.patch.object(
+                        desk.filedialog, "asksaveasfilename", return_value=str(self.store / "demo.json")
+                    ),
+                    mock.patch.object(t, "HOME", self.root),
+                ):
+                    d.saveprofile()
+                    d.loadprofile(self.store / "demo.json")
+                    self.assertEqual(d.current()["share"], 70)
+                d.followup()
+                self.assertEqual(d.current()["brief"], "")
+                self.assertEqual(len(d.current()["files"]), 2)
+                self.assertFalse(d.current()["web"])
+                w.update_idletasks()
+                self.assertLessEqual(w.winfo_reqwidth(), 1050)
+                self.assertLessEqual(w.winfo_reqheight(), 810)
+        finally:
+            w.destroy()
+
+    # ---------- Peer mode ----------
+    def peerconfig(self, **k):
+        return (
+            t.defaults()
+            | dict(
+                brief="Design the next version", files=["résumé.md"], checkpoints="Off", quality="Standard"
+            )
+            | k
+        )
+
+    def peerfake(
+        self,
+        votes=None,
+        check="AGREE",
+        review="AGREE",
+        ask_q=None,
+        fail_at=None,
+        ranks=None,
+        checks=None,
+        audits=None,
+    ):
+        """Synthetic replies in the formats Peer mode asks for. No model calls."""
+        self.pcalls = []
+        sequence = list(checks or [])
+
+        def svc(name, task, folder, sid, native, web, **kw):
+            kind = re.search(r"Request type: ([A-Z ]+)", task).group(1).strip()
+            self.pcalls.append(dict(name=name, kind=kind, task=task, kw=kw, sid=sid, native=native))
+            n = len(self.pcalls)
+            if fail_at and n == fail_at:
+                raise t.Stop("service offline")
+            q = (ask_q or {}).get(kind, "None")
+            if kind in ("INDEPENDENT DRAFT", "SECOND INDEPENDENT DRAFT"):
+                body = f"Deliverable by {name} number {n}\n## Assumptions and open points\nNone\n## Self-check\nAll criteria met {n}"
+            elif kind == "BLIND REVIEW" and ranks:
+                letters = re.findall(r"^VERSION ([A-H])$", task, re.M)
+                body = (
+                    "".join(f"## Version {x}\nfine\n" for x in letters)
+                    + f"## Ranking\nas below\n## Questions for the owner\n{q}\nRANK: {ranks[name]}\n"
+                    + "\n".join(f"MUST_FIX_{x}: 1" for x in letters)
+                )
+            elif kind == "BLIND REVIEW":
+                b = (votes or {}).get(name, "A")
+                body = f"## Version A\nfine\n## Version B\nfine\n## Base\n{b}\n## Take from the other version\nx\n## Questions for the owner\n{q}\nBASE: {b}\nMUST_FIX_A: 1\nMUST_FIX_B: 2"
+            elif kind in ("CHECK", "RECHECK"):
+                v = sequence.pop(0) if sequence else check
+                body = f"## Objections\n{'1. Fix the interface' if v=='OBJECT' else 'None.'}\n## Questions for the owner\n{q}\nVERDICT: {v}"
+            elif kind == "FINAL AUDIT":
+                v = (audits or {}).get(name, "PASS")
+                body = f"## Scores\n| Clarity | 5 | clear |\n## Remaining must-fix\n{'1. Fix the units' if v=='FIX' else 'None'}\n## Questions for the owner\n{q}\nAUDIT: {v}"
+            elif kind == "REVIEW":
+                body = f"## Objections\nNone\n## Questions for the owner\n{q}\nVERDICT: {review}"
+            else:
+                body = f"## Final\nAgreed text {n} by {name}\n## Decisions inside the deliverable\nkept\n## Decision log\n| a | b |\n## Responses to objections\n| x | kept | y |\n## Change log\nshorter\n## Questions for the owner\n{q}"
+            return (
+                body + "\n" + "filler " * 20 + "\nEND_REVIEW",
+                None,
+                dict(output_tokens=n, input_tokens=2),
+                "offline",
+            )
+
+        return svc
+
+    def peerrun(self, folder, service, **k):
+        return P.run(folder, lambda _: None, service=service, **k)
+
+    def test_peer_stages_and_blind_review(self):
+        f = P.newrun(self.store, self.peerconfig(stages="1. Plan: Plan it\n- Check (quick): Check it"))
+        s = self.peerrun(f, self.peerfake())
+        self.assertEqual(s["status"], "complete")
+        kinds = [(x["name"], x["kind"]) for x in self.pcalls]
+        self.assertEqual(
+            [k for _, k in kinds],
+            ["INDEPENDENT DRAFT"] * 2
+            + ["BLIND REVIEW"] * 2
+            + ["MERGE", "CHECK", "INDEPENDENT DRAFT", "REVIEW"],
+        )
+        self.assertNotIn("Deliverable by claude", self.pcalls[1]["task"])  # second draft is independent
+        for x in self.pcalls[2:4]:
+            self.assertIn("VERSION A", x["task"])
+            self.assertIn("VERSION B", x["task"])
+            self.assertNotIn("CLAUDE'S VERSION", x["task"])
+            self.assertNotIn("CODEX'S VERSION", x["task"])
+        letters = P.Run(f, print, threading.Event(), None).letters(0)
+        self.assertEqual(self.pcalls[4]["name"], letters["A"])  # both voted A
+        self.assertNotEqual(self.pcalls[5]["name"], self.pcalls[4]["name"])  # the other one checks
+        self.assertIn("AGREED RESULTS OF EARLIER STAGES", self.pcalls[6]["task"])
+        self.assertIn("Agreed text 5", self.pcalls[6]["task"])
+        self.assertEqual(self.pcalls[6]["name"], "codex")  # auto lead alternates by stage
+        self.assertTrue(all(x["sid"] is None and not x["native"] for x in self.pcalls))
+        self.assertIn("Deliverable by codex number 7", (f / "Final.md").read_text("utf8"))
+        self.assertIn("Decisions inside the deliverable", (f / "Stage_1_Result.md").read_text("utf8"))
+        self.assertNotIn("Decision log", (f / "Stage_1_Result.md").read_text("utf8"))
+        self.assertTrue((f / "Decisions.md").is_file() and (f / "All_Stages.md").is_file())
+        self.assertFalse((f / "Open_Questions.md").exists())
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake())
+
+    def test_peer_owner_choices(self):
+        cps = []
+
+        def ask(cp):
+            cps.append(cp)
+            if cp["key"].endswith(".base"):
+                other = [o for o, _ in cp["options"] if o != cp["recommended"]][0]
+                return dict(choice=other, comment="Use their structure")
+            if len(cps) == 2:
+                return dict(choice="revise", comment="Make it shorter")
+            return dict(choice="continue", comment="")
+
+        f = P.newrun(self.store, self.peerconfig(checkpoints=t.CHECKPOINTS[1]))
+        s = self.peerrun(f, self.peerfake(votes=dict(claude="A", codex="B"), check="OBJECT"), ask=ask)
+        kinds = [x["kind"] for x in self.pcalls]
+        self.assertEqual(
+            kinds,
+            ["INDEPENDENT DRAFT"] * 2
+            + ["BLIND REVIEW"] * 2
+            + ["MERGE", "CHECK", "ANSWER OBJECTIONS", "REVISION FOR THE OWNER"],
+        )
+        letters = P.Run(f, print, threading.Event(), None).letters(0)
+        self.assertEqual(cps[0]["recommended"], letters["A"])  # fewer must-fix problems
+        self.assertEqual(self.pcalls[4]["name"], letters["B"])  # owner overrode the base
+        self.assertIn("Use their structure", self.pcalls[4]["task"])
+        self.assertIn("Make it shorter", self.pcalls[7]["task"])
+        self.assertEqual(len(cps), 2)
+        self.assertIn("Agreed text 8", (f / "Final.md").read_text("utf8"))
+        self.assertEqual(set(s["owner"]), {"s1.base", "s1.owner0"})
+        self.assertIn("Make it shorter", (f / "Decisions.md").read_text("utf8"))
+
+    def test_peer_resume_budget_and_waiting(self):
+        f = P.newrun(self.store, self.peerconfig())
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake(fail_at=3))
+        s, _ = P.readrun(f)
+        self.assertEqual((s["status"], len(s["results"])), ("stopped", 2))
+        self.peerrun(f, self.peerfake())
+        self.assertEqual(len(self.pcalls), 4)
+        g = P.newrun(self.store, self.peerconfig(budget=3))
+        with self.assertRaises(t.Stop):
+            self.peerrun(g, self.peerfake())
+        s, _ = P.readrun(g)
+        self.assertTrue(s["reason"].startswith("Request budget reached"))
+        P.allow_more(g, 5)
+        self.peerrun(g, self.peerfake())
+        self.assertEqual(P.readrun(g)[0]["status"], "complete")
+        h = P.newrun(self.store, self.peerconfig(checkpoints="After every stage"))
+        with self.assertRaises(P.Waiting):
+            self.peerrun(h, self.peerfake(), ask=lambda cp: None)
+        s, _ = P.readrun(h)
+        self.assertEqual(s["status"], "waiting")
+        self.peerrun(h, self.peerfake(), ask=lambda cp: dict(choice="continue", comment="Looks right"))
+        self.assertEqual(len(self.pcalls), 0)  # nothing re-requested
+        self.assertIn("Looks right", (h / "Decisions.md").read_text("utf8"))
+        k = P.newrun(self.store, self.peerconfig(checkpoints="After every stage", wait=5))
+        self.peerrun(k, self.peerfake(ask_q={"MERGE": "Database? A) Postgres (recommended) B) SQLite"}))
+        self.assertIn("No answer in time", (k / "Open_Questions.md").read_text("utf8"))
+        self.assertTrue(P.readrun(k)[0]["owner"]["s1.owner0"]["auto"])
+
+    def test_peer_tampering(self):
+        f = P.newrun(self.store, self.peerconfig())
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake(fail_at=3))
+        t.write(f / P.readrun(f)[0]["results"][0]["file"], "edited")
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake())
+        g = P.newrun(self.store, self.peerconfig())
+        s = t.load(g / "status.json")
+        s["settings"]["folder"] = True
+        t.save(g / "status.json", s)
+        with self.assertRaises(t.Stop):
+            self.peerrun(g, self.peerfake())
+
+    def test_peer_quick_changes(self):
+        f = P.newrun(self.store, self.peerconfig(stages="Draft (quick): Write it", editor="claude"))
+        self.peerrun(
+            f,
+            self.peerfake(
+                review="CHANGES", ask_q={"FINAL AFTER REVIEW": "Which format? A) Table (recommended) B) List"}
+            ),
+        )
+        self.assertEqual(
+            [(x["name"], x["kind"]) for x in self.pcalls],
+            [("claude", "INDEPENDENT DRAFT"), ("codex", "REVIEW"), ("claude", "FINAL AFTER REVIEW")],
+        )
+        self.assertIn("Agreed text 3", (f / "Final.md").read_text("utf8"))
+        self.assertIn("Not answered", (f / "Open_Questions.md").read_text("utf8"))
+
+    def test_quality_full_stage(self):
+        c = self.peerconfig(quality="Quality")
+        f = P.newrun(self.store, c)
+        self.peerrun(
+            f,
+            self.peerfake(
+                ranks=dict(claude="C, A, B, D", codex="C > B > A > D"),
+                checks=["OBJECT", "OBJECT", "AGREE"],
+                audits=dict(codex="FIX"),
+            ),
+        )
+        kinds = [x["kind"] for x in self.pcalls]
+        self.assertEqual(
+            kinds,
+            ["INDEPENDENT DRAFT"] * 2
+            + ["SECOND INDEPENDENT DRAFT"] * 2
+            + ["BLIND REVIEW"] * 2
+            + ["MERGE", "CHECK", "ANSWER OBJECTIONS", "RECHECK", "ANSWER OBJECTIONS", "RECHECK"]
+            + ["FINAL AUDIT"] * 2
+            + ["CORRECTION AFTER AUDIT"],
+        )
+        lo, hi = P.estimate(c)
+        self.assertTrue(lo <= len(kinds) <= hi)
+        self.assertIn("Self-check", self.pcalls[0]["task"])
+        self.assertIn("deliberately different", self.pcalls[2]["task"])
+        for x in self.pcalls[4:6]:
+            for letter in "ABCD":
+                self.assertIn(f"VERSION {letter}", x["task"])
+            self.assertNotIn("All criteria met", x["task"])  # self-checks are hidden from reviewers
+            self.assertIn("Evidence rule", x["task"])
+        base = P.Run(f, print, threading.Event(), None).letters(0)["C"]
+        a = P.author(base)
+        merge, check = self.pcalls[6], self.pcalls[7]
+        self.assertEqual(merge["name"], a)
+        self.assertEqual(merge["task"].count("WRITTEN BY YOU"), 2)
+        self.assertNotEqual(check["name"], a)
+        self.assertEqual([x["name"] for x in self.pcalls[8:12]], [a, check["name"], a, check["name"]])
+        self.assertIn("ROUND 1: YOUR OBJECTIONS", self.pcalls[9]["task"])
+        self.assertIn("ROUND 2: YOUR OBJECTIONS", self.pcalls[11]["task"])
+        self.assertEqual({x["name"] for x in self.pcalls[12:14]}, set(t.AGENTS))
+        self.assertEqual(self.pcalls[14]["name"], a)
+        self.assertIn("AUDIT BY CODEX", self.pcalls[14]["task"])
+        self.assertIn(f"Agreed text 15 by {a}", (f / "Final.md").read_text("utf8"))
+        decisions = (f / "Decisions.md").read_text("utf8")
+        for text in (
+            "(Quality)",
+            "round 2",
+            "Audit scores from Claude",
+            "Codex asked for fixes",
+            "Corrections by",
+        ):
+            self.assertIn(text, decisions)
+
+    def test_quality_owner_picks_among_four(self):
+        cps = []
+
+        def ask(cp):
+            cps.append(cp)
+            return dict(choice="codex2", comment="")
+
+        f = P.newrun(self.store, self.peerconfig(quality="Quality", checkpoints=t.CHECKPOINTS[1]))
+        self.peerrun(f, self.peerfake(ranks=dict(claude="A, B, C, D", codex="D, C, B, A")), ask=ask)
+        self.assertEqual(len(cps), 1)
+        self.assertEqual([o for o, _ in cps[0]["options"]], ["claude", "codex", "claude2", "codex2"])
+        self.assertIn("Use Codex 2", [caption for _, caption in cps[0]["options"]])
+        merge = [x for x in self.pcalls if x["kind"] == "MERGE"][0]
+        self.assertEqual(merge["name"], "codex")
+        self.assertIn("BASE: CODEX'S SECOND VERSION, WRITTEN BY YOU", merge["task"])
+        self.assertEqual([x["kind"] for x in self.pcalls].count("CORRECTION AFTER AUDIT"), 0)
+        self.assertIn("the owner chose Codex's second version", (f / "Decisions.md").read_text("utf8"))
+
+    def test_quality_quick_and_older_runs(self):
+        f = P.newrun(
+            self.store, self.peerconfig(quality="Quality", stages="Draft (quick): Write it", editor="claude")
+        )
+        self.peerrun(f, self.peerfake())
+        self.assertEqual(
+            [(x["name"], x["kind"]) for x in self.pcalls],
+            [
+                ("claude", "INDEPENDENT DRAFT"),
+                ("codex", "REVIEW"),
+                ("claude", "FINAL AUDIT"),
+                ("codex", "FINAL AUDIT"),
+            ],
+        )
+        self.assertNotIn("All criteria met", self.pcalls[1]["task"])
+        final = (f / "Final.md").read_text("utf8")
+        self.assertIn("Deliverable by claude number 1", final)
+        self.assertNotIn("Self-check", final)
+        old = self.peerconfig()
+        del old["quality"]  # a run saved before levels existed stays Standard
+        g = P.newrun(self.store, old)
+        self.peerrun(g, self.peerfake())
+        self.assertEqual(len(self.pcalls), 6)
+        self.assertIn("Peer, Standard", P.describe(old))
+
+    def test_model_choices(self):
+        cfg = self.peerconfig(claude_model="claude-fable-5-2")
+        with mock.patch.object(c, "MODELS_FILE", self.root / "models.json"):
+            m = c.models_for(cfg)
+            self.assertEqual(m["claude"], "claude-fable-5-2")
+            self.assertEqual(m["codex"], c.DEFAULT_MODELS["codex"])
+            self.assertEqual(c.models_for(self.peerconfig())["claude"], c.DEFAULT_MODELS["claude"])
+        with self.assertRaises(t.Stop):
+            P.validate(self.peerconfig(claude_model="opus; rm -rf"))
+        self.assertEqual(
+            t.upgrade({k: v for k, v in cfg.items() if k not in ("claude_model", "codex_model")})[
+                "claude_model"
+            ],
+            "",
+        )
+
+        def fake(version):
+            def invoke(argv, folder, *rest):
+                args = " ".join(map(str, argv[1:]))
+                if args == "auth status --json":
+                    return 0, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}', ""
+                if args == "login status":
+                    return 0, "Logged in using ChatGPT", ""
+                if args == "--version":
+                    return 0, (version if "claude" in str(argv[0]) else "codex-cli 0.180.0"), ""
+                return (
+                    0,
+                    " ".join(
+                        [
+                            "--safe-mode",
+                            "--tools",
+                            "--strict-mcp-config",
+                            "--permission-prompts",
+                            "--resume",
+                            "--no-session-persistence",
+                            "--model",
+                            "--disallowedTools",
+                            "--effort",
+                            "--json",
+                            "--ephemeral",
+                            "--ignore-user-config",
+                            "--no-subagents",
+                            "--sandbox",
+                            "--skip-git-repo-check",
+                        ]
+                    ),
+                    "",
+                )
+
+            return invoke
+
+        lines = []
+        models = dict(claude="claude-opus-5-6", codex="", claude_effort="max", codex_effort="")
+        with mock.patch.object(c, "locate", side_effect=lambda n: Path("/x/" + n)):
+            with mock.patch.object(c, "invoke", side_effect=fake("2.1.320 (Claude Code)")):
+                with self.assertRaises(t.Stop):
+                    c.check(["claude"], lines.append, models)
+            with mock.patch.object(c, "invoke", side_effect=fake("2.1.360 (Claude Code)")):
+                c.check(["claude", "codex"], lines.append, models)
+        self.assertIn("model: claude-opus-5-6", lines[0])
+        self.assertIn("CLI 2.1.360", lines[0])
+
+    def test_brainstorm_and_content_templates(self):
+        tpl = t.TEMPLATES["Brainstorm"]
+        cfg = self.peerconfig(template="Brainstorm", stages=tpl["stages"], criteria=tpl["criteria"])
+        f = P.newrun(self.store, cfg)
+        self.peerrun(f, self.peerfake())
+        merges = [x["task"] for x in self.pcalls if x["kind"] == "MERGE"]
+        self.assertEqual(len(merges), 2)
+        self.assertIn("keep every distinct idea", merges[0])  # merging must not drop ideas
+        self.assertNotIn("keep every distinct idea", merges[1])
+        self.assertEqual([s["title"] for s in P.parse_stages(tpl["stages"])], ["Ideas", "Shortlist"])
+        content = P.parse_stages(t.TEMPLATES["Content"]["stages"])
+        self.assertEqual(
+            [(s["title"], s["quick"]) for s in content], [("Angles", False), ("Draft", False), ("Edit", True)]
+        )
+
+    def test_peer_parsing(self):
+        st = P.parse_stages("1. Plan: Make a plan\n\n- Check (quick): Check it\n3) Write up: All of it")
+        self.assertEqual(
+            [(x["title"], x["quick"]) for x in st], [("Plan", False), ("Check", True), ("Write up", False)]
+        )
+        for bad in ("", "No colon here", "\n".join(f"S{i}: x" for i in range(9))):
+            with self.assertRaises(t.Stop):
+                P.parse_stages(bad)
+        body = "## Final — the result\n# Paper\n## Questions for the owner (draft)\ninner\n## Methods\ntext\n## Decision log\n|x|\n## Questions for the owner\nNone."
+        self.assertIn("## Methods", P.final_of(body))
+        self.assertIn("inner", P.final_of(body))
+        self.assertTrue(P.empty(P.section(body, "questions for the owner")))
+        self.assertEqual(P.votes_of("**BASE: b**\nMUST_FIX_A: 3\nMUST-FIX B: 1"), ("B", 3, 1))
+        self.assertEqual(P.verdict("nothing", "OBJECT"), "OBJECT")
+        lo, hi = P.estimate(self.peerconfig(stages=t.TEMPLATES["Paper"]["stages"]))
+        self.assertEqual((lo, hi), (14, 17))
+        for name, tpl in t.TEMPLATES.items():
+            P.validate(self.peerconfig(template=name, stages=tpl["stages"], criteria=tpl["criteria"]))
+
+    def test_profiles_and_models(self):
+        old = {k: v for k, v in self.config.items() if k not in t.PEER_KEYS}
+        up = t.upgrade(old)
+        self.assertEqual(up["checkpoints"], t.CHECKPOINTS[1])
+        self.assertEqual(up["mode"], "Collaborate")
+        with self.assertRaises(t.Stop):
+            t.upgrade(old | {"surprise": 1})
+        with mock.patch.object(c, "MODELS_FILE", self.root / "models.json"):
+            self.assertEqual(c.load_models(), c.DEFAULT_MODELS)
+            self.assertEqual(c.load_models()["claude_effort"], "high")
+            c.save_models(dict(claude="opus", codex="", codex_effort="xhigh"))
+            self.assertEqual(
+                c.load_models(), dict(claude="opus", codex="", claude_effort="", codex_effort="xhigh")
+            )
+            with self.assertRaises(t.Stop):
+                c.save_models(dict(claude="opus", codex="", claude_effort="extreme"))
+            with self.assertRaises(t.Stop):
+                c.save_models(dict(claude="opus; rm", codex=""))
+        a = c.command("claude", "bin", self.root, None, False, False, "opus", self.root)
+        self.assertEqual(a[a.index("--model") + 1], "opus")
+        self.assertIn("Read(./Team_Reviews/**)", a)
+        self.assertEqual(a[a.index("--tools") + 1], "Read,Grep,Glob")
+        a = c.command("claude", "bin", self.root, None, False, False)
+        self.assertEqual(a[a.index("--tools") + 1], "")
+        self.assertNotIn("--model", a)
+        a = c.command("codex", "bin", self.root, None, False, False, "gpt-6.3-astra", self.root)
+        self.assertEqual(a[a.index("--model") + 1], "gpt-6.3-astra")
+        self.assertNotIn("shell_tool", a)
+        self.assertIn("read-only", a)
+        self.assertIn("shell_tool", c.command("codex", "bin", self.root, None, False, False))
+        self.assertEqual(c.version_of("codex-cli 0.177.1"), (0, 177, 1))
+        events = "\n".join(
+            json.dumps(e)
+            for e in [
+                {"type": "thread.started", "thread_id": str(uuid.uuid4())},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "fixture"}},
+                {"type": "turn.completed", "usage": {}},
+            ]
+        )
+        with mock.patch.object(c, "invoke", return_value=(0, events, "")) as inv:
+            out = c.Service({"codex": "bin"}, threading.Event(), dict(claude="", codex="gpt-6.3-astra"))(
+                "codex", "task", self.root, None, False, False, root=self.root
+            )
+            self.assertEqual(out[3], "gpt-6.3-astra (requested)")
+        a = c.command("claude", "bin", self.root, None, False, False, "opus", None, "max")
+        self.assertEqual(a[a.index("--effort") + 1], "max")
+        a = c.command("codex", "bin", self.root, None, False, False, "", None, "xhigh")
+        self.assertEqual(a[a.index("-c") + 1], 'model_reasoning_effort="xhigh"')
+        self.assertNotIn("--effort", c.command("claude", "bin", self.root, None, False, False))
+        with mock.patch.object(c, "invoke", return_value=(0, events, "")):
+            out = c.Service({"codex": "bin"}, threading.Event(), dict(codex="", codex_effort="high"))(
+                "codex", "task", self.root, None, False, False
+            )
+            self.assertEqual(out[3], "Codex default, effort high")
+            self.assertEqual(inv.call_args[0][1], self.root)
+
+    def test_peer_gui(self):
+        try:
+            import desk, tkinter as tk
+        except ImportError:
+            self.skipTest("tkinter is not installed")
+        w = tk.Tk()
+        w.withdraw()
+        try:
+            cfg = self.peerconfig()
+            with mock.patch.object(desk.Desk, "startup", lambda d: d.fill(cfg, self.root, None)):
+                d = desk.Desk(w)
+                self.assertEqual(d.current(), cfg)
+                d.v["claude_model"].set("Fable 5.2")
+                d.v["codex_model"].set("my-codex-model")
+                self.assertEqual(
+                    (d.current()["claude_model"], d.current()["codex_model"]),
+                    ("claude-fable-5-2", "my-codex-model"),
+                )
+                d.fill(cfg | dict(claude_model="claude-opus-5-6"), self.root, None)
+                self.assertEqual(
+                    (d.v["claude_model"].get(), d.v["codex_model"].get()), ("Opus 5.6", "Default")
+                )
+                d.fill(cfg, self.root, None)
+                self.assertTrue(d.peerbox.winfo_manager())
+                self.assertFalse(d.turnbox.winfo_manager())
+                d.v["template"].set("Paper")
+                d.template()
+                self.assertEqual(d.current()["stages"], t.TEMPLATES["Paper"]["stages"])
+                self.assertIn("14–17 requests", d.peerinfo["text"])
+                d.v["mode"].set("Collaborate")
+                d.mode()
+                self.assertTrue(d.turnbox.winfo_manager())
+                self.assertEqual(d.current()["claude"], t.V1_ROLES["claude"])
+                d.v["mode"].set(t.PEER)
+                d.mode()
+                self.assertEqual(d.current()["claude"], "")
+                f = P.newrun(self.store, d.current() | dict(checkpoints="Off"))
+                self.peerrun(f, self.peerfake())
+                d.reload(f)
+                self.assertIn("FINAL RESULT", d.log.get("1.0", "end"))
+                with mock.patch.object(desk.messagebox, "askyesno", return_value=True):
+                    d.followup()
+                self.assertEqual(len(d.current()["files"]), 2)
+                cp = dict(
+                    title="Stage 1 Plan: review",
+                    lead="Recommended: accept.",
+                    summary="text",
+                    options=[("continue", "Accept"), ("revise", "Revise")],
+                    recommended="continue",
+                    wait=0,
+                )
+                box = dict(event=threading.Event(), answer=None)
+                d.checkpoint(cp, box)
+                w.update_idletasks()
+                self.assertEqual(len(d.dialogs), 1)
+                w.update_idletasks()
+                self.assertLessEqual(w.winfo_reqwidth(), 1050)
+                self.assertLessEqual(w.winfo_reqheight(), 810)
+        finally:
+            w.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

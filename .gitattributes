@@ -1,0 +1,4 @@
+# Keep Windows line endings in .cmd files and Unix ones in .sh files on every platform.
+*.cmd -text
+*.sh text eol=lf
+*.png binary

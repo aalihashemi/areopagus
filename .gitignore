@@ -1,0 +1,8 @@
+# Your reviews, settings and local state stay on your machine.
+Team_Reviews/
+models.json
+last_profile.txt
+client_state/
+tmp-*
+__pycache__/
+*.pyc
