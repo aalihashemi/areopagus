@@ -113,6 +113,19 @@ def models_line(c=None):
     return "Models: Claude " + say("claude") + ", Codex " + say("codex")
 
 
+def council_text(c):
+    """One line per review on who takes part, with model effort."""
+    members = T.council(c)
+    use = clients.member_settings(members)
+    say = lambda m: (
+        m["name"]
+        + (f" ({use[m['id']]['model']})" if not m["model"] and use[m["id"]]["model"] else "")
+        + (" at " + use[m["id"]]["effort"] + " effort" if use[m["id"]]["effort"] else "")
+        + ("" if m["role"] == "draft" else ", advises only")
+    )
+    return "Council: " + "; ".join(say(m) for m in members)
+
+
 class Desk:
     def __init__(self, w):
         self.w = w
@@ -133,9 +146,10 @@ class Desk:
         self.v = {
             k: (tk.BooleanVar() if type(val) == bool else tk.StringVar())
             for k, val in T.defaults().items()
-            if k not in ("files", "brief", "claude", "codex", "stages", "criteria")
+            if k not in ("files", "brief", "claude", "codex", "stages", "criteria", "members")
         }
         self.inputs = []
+        self.members = []  # council of a Peer review; empty means Claude and Codex as in older projects
         self.fields = {}
         self.caps = {}
         self.active = []
@@ -201,15 +215,23 @@ class Desk:
         b = self.action(band, "Choose folder", self.pickroot)
         b.pack(side="right")
         self.always.append(b)
-        for a in reversed(T.AGENTS):  # this project's models; Default uses the Models setting
+        self.modelrow = panel(band)  # turn modes: this project's two models; Default uses the Models setting
+        for a in T.AGENTS:
+            label(self.modelrow, a.title(), 10, True).pack(side="left")
             ttk.Combobox(
-                band,
+                self.modelrow,
                 values=[DEFAULT_MODEL] + [n for n, _ in clients.CHOICES[a]],
                 textvariable=self.v[a + "_model"],
                 font=(FONT, 10),
                 width=12,
-            ).pack(side="right", padx=(4, 14 if a == "codex" else 10))
-            label(band, a.title(), 10, True).pack(side="right")
+            ).pack(side="left", padx=(4, 14))
+        self.councilrow = panel(band)  # Peer mode: who sits on the council
+        b = self.action(self.councilrow, "Council", self.council)
+        b.pack(side="right", padx=(8, 14))
+        self.always.append(b)
+        self.counciltext = label(self.councilrow, "", 9, True, GREEN)
+        self.counciltext.pack(side="right")
+        self.band = band
         self.path.pack(side="left", expand=True, fill="x")
         a = panel(self.setup)
         a.grid(row=1, column=0, sticky="nsew", padx=(18, 12), pady=(3, 12))
@@ -251,7 +273,7 @@ class Desk:
         self.seedrow = panel(a)
         label(self.seedrow, "Starts from a saved first reply", 9, True, GREEN).pack(side="left")
         self.action(self.seedrow, "Clear", self.clearseed).pack(side="right")
-        self.tick(a, "folder", "Let both read the project folder (Peer mode)")
+        self.tick(a, "folder", "Let Claude and Codex read the project folder (Peer mode)")
         self.tick(a, "web", "Allow live web searches for public information")
         self.tick(a, "native", "Resume each client session by ID (turn modes)")
         self.tick(a, "early", "Finish early when both are ready (turn modes)")
@@ -356,7 +378,7 @@ class Desk:
         ).pack(side="left", padx=(6, 14))
         label(r, "Budget", 10, True).pack(side="left")
         ttk.Spinbox(
-            r, from_=3, to=200, increment=1, width=4, font=(FONT, 10), textvariable=self.v["budget"]
+            r, from_=3, to=300, increment=1, width=4, font=(FONT, 10), textvariable=self.v["budget"]
         ).pack(side="left", padx=6)
         self.peerinfo = label(
             self.peerbox, "", 9, True, GREEN, "#eaf6f2", padx=10, pady=6, justify="left", wraplength=400
@@ -418,6 +440,9 @@ class Desk:
 
     def showmode(self):
         peer = self.peer()
+        self.modelrow.pack_forget()
+        self.councilrow.pack_forget()
+        (self.councilrow if peer else self.modelrow).pack(side="right", before=self.path)
         if peer:
             self.turnbox.pack_forget()
             self.peerbox.pack(fill="both", expand=True)
@@ -426,7 +451,10 @@ class Desk:
             self.turnbox.pack(fill="x")
         self.editorcap.set("Lead (ties, quick stages)" if peer else "Final editor")
         for a in T.AGENTS:
-            self.caps[a]["text"] = f"{a.title()}’s extra focus (optional)" if peer else f"{a.title()}’s role"
+            self.fields[a].configure(height=1 if peer else 2)
+            self.caps[a]["text"] = (
+                f"Extra focus for {a.title()} members (optional)" if peer else f"{a.title()}’s role"
+            )
 
     def mode(self, event=None):
         peer = self.peer()
@@ -471,6 +499,7 @@ class Desk:
         c = {k: v.get() for k, v in self.v.items()}
         c.update({k: read(v) for k, v in self.fields.items()})
         c["files"] = list(self.inputs)
+        c["members"] = [dict(m) for m in self.members]
         for a in T.AGENTS:
             c[a + "_model"] = model_id(a, c[a + "_model"])
         try:
@@ -486,6 +515,7 @@ class Desk:
         try:
             c = self.current()
             if c["mode"] == T.PEER:
+                self.counciltext["text"] = f"{len(T.council(c))} members"
                 self.peerinfo["text"] = P.describe(c).replace(
                     f"Peer, {P.level(c)}   •   ", f"{P.level(c)} level   •   Stages: ", 1
                 )
@@ -512,6 +542,7 @@ class Desk:
         for k, w in self.fields.items():
             put(w, c[k])
         self.inputs = list(c["files"])
+        self.members = [dict(m) for m in c["members"]]
         self.files()
         if c["seed"]:
             self.seedrow.pack(fill="x", pady=2)
@@ -639,12 +670,12 @@ class Desk:
         win.title("Models")
         win.configure(bg=PAPER)
         win.transient(self.w)
-        label(win, "Models used for every review", 13, True).pack(fill="x", padx=17, pady=(14, 4))
+        label(win, "Default models and effort", 13, True).pack(fill="x", padx=17, pady=(14, 4))
         label(
             win,
-            "Pick a model or type any model name. Each project can override these at the top of its page. "
+            "The model is used where a project says Default. The effort applies to every model of that company. "
             "Opus 5.6 needs Claude Code 2.1.354 or later and Fable 5.2 needs 2.1.321 or later; on some plans Fable uses usage credits. "
-            "GPT-6.3 Astra needs Codex CLI 0.177.1 or later with a ChatGPT sign-in.",
+            "GPT-6.3 Astra needs Codex CLI 0.177.1 or later with a ChatGPT sign-in. Gemini needs the Antigravity CLI.",
             9,
             False,
             SUB,
@@ -662,7 +693,7 @@ class Desk:
             justify="left",
         ).pack(fill="x", padx=17, pady=(6, 0))
         vars = {}
-        for a in T.AGENTS:
+        for a in clients.CHOICES:
             label(win, a.title(), 10, True).pack(fill="x", padx=17, pady=(8, 2))
             row = panel(win)
             row.pack(fill="x", padx=17)
@@ -687,7 +718,7 @@ class Desk:
         def save():
             clients.save_models(
                 {
-                    k: (model_id(k, v.get(), "Client default") if k in T.AGENTS else v.get())
+                    k: (model_id(k, v.get(), "Client default") if k in clients.CHOICES else v.get())
                     for k, v in vars.items()
                 }
             )
@@ -699,6 +730,112 @@ class Desk:
         button(r, "Save", save, True).pack(side="right")
         button(r, "Cancel", win.destroy).pack(side="right", padx=10)
         win.bind("<Escape>", lambda e: win.destroy())
+
+    def council(self):
+        """Choose two to five members. Each drafts and votes, or only reviews and advises."""
+        labels = {}
+        for a in T.COMPANIES:
+            for n, v in clients.CHOICES[a]:
+                labels[n] = (a, v)
+        for a in T.COMPANIES:
+            labels[a.title() + " (default model)"] = (a, "")
+        names = {pair: n for n, pair in labels.items()}
+        roles = {"draft": "Drafts and votes", "advise": "Reviews and advises"}
+        now = T.council(self.current())
+        win = tk.Toplevel(self.w)
+        win.title("Council")
+        win.configure(bg=PAPER)
+        win.transient(self.w)
+        label(win, "Who sits on the council", 13, True).pack(fill="x", padx=17, pady=(14, 4))
+        label(
+            win,
+            "Every member ranks the versions blind, checks the final and audits it. Members who only review and advise "
+            "write no version, which costs fewer requests. At least two members draft. For another model, type it as "
+            "claude: name, codex: name or gemini: name.",
+            9,
+            False,
+            SUB,
+            wraplength=470,
+            justify="left",
+        ).pack(fill="x", padx=17)
+        rows = []
+        for i in range(T.MAX_MEMBERS):
+            m = now[i] if i < len(now) else None
+            row = panel(win)
+            row.pack(fill="x", padx=17, pady=(8, 0))
+            who = tk.StringVar(
+                value=names.get((m["provider"], m["model"]), f"{m['provider']}: {m['model']}") if m else ""
+            )
+            role = tk.StringVar(value=roles[m["role"] if m else "draft"])
+            ttk.Combobox(row, values=[""] + list(labels), textvariable=who, font=(FONT, 10), width=26).pack(
+                side="left", fill="x", expand=True
+            )
+            ttk.Combobox(
+                row,
+                values=list(roles.values()),
+                state="readonly",
+                textvariable=role,
+                font=(FONT, 10),
+                width=20,
+            ).pack(side="left", padx=(8, 0))
+            rows.append((who, role, m))
+        label(
+            win,
+            "Gemini runs through the Antigravity CLI (agy) on your Google sign-in and sees only the text it is sent.",
+            9,
+            False,
+            SUB,
+            wraplength=470,
+            justify="left",
+        ).pack(fill="x", padx=17, pady=(8, 0))
+
+        def chosen():
+            out = []
+            for who, role, m in rows:
+                text = who.get().strip()
+                if not text:
+                    continue
+                provider, _, model = text.partition(":")
+                pair = labels.get(text) or (provider.strip().lower(), model.strip())
+                require(
+                    pair[0] in T.COMPANIES, "Choose a model from the list, or type it as claude: model-name."
+                )
+                out.append(
+                    dict(
+                        provider=pair[0],
+                        model=pair[1],
+                        role="draft" if role.get() == roles["draft"] else "advise",
+                        focus=(m or {}).get("focus", "") if m and m["provider"] == pair[0] else "",
+                    )
+                )
+            return out
+
+        def preset(everyone):
+            seen = set()
+            for who, role, _ in rows:
+                text = who.get().strip()
+                firm = labels[text][0] if text in labels else text.partition(":")[0].strip().lower()
+                role.set(roles["draft" if everyone or firm not in seen else "advise"])
+                if text:
+                    seen.add(firm)
+
+        def save():
+            members = T.name_members(chosen())
+            P.validate(T.defaults() | dict(brief="-", members=members))
+            self.members = members
+            win.destroy()
+            self.refresh()
+
+        r = panel(win)
+        r.pack(fill="x", padx=17, pady=(12, 0))
+        button(r, "Everyone drafts", lambda: preset(True)).pack(side="left")
+        button(r, "One draft per company", lambda: preset(False)).pack(side="left", padx=8)
+        r = panel(win)
+        r.pack(fill="x", padx=17, pady=14)
+        button(r, "Save", save, True).pack(side="right")
+        button(r, "Cancel", win.destroy).pack(side="right", padx=10)
+        win.bind("<Escape>", lambda e: win.destroy())
+        self.councilform = dict(win=win, rows=rows, preset=preset, save=save)
 
     def results_ui(self):
         p = self.history
@@ -924,13 +1061,13 @@ class Desk:
         lo, hi = P.estimate(c)
         detail = f"Peer mode, {P.level(c)} level: about {lo}–{hi} requests" + (
             f", {done} already made" if done else ""
-        ) + f". Stops at {c['budget']} unless you allow more. " "Every request is a fresh client session.\n" + models_line(
+        ) + f". Stops at {c['budget']} unless you allow more. " "Every request is a fresh client session.\n" + council_text(
             c
         )
-        warning = "Materials and replies go to Anthropic and OpenAI on your signed-in accounts. Usage limits apply. Check for confidential data and credentials."
+        warning = " ".join(P.recipients(c))
         if c["folder"]:
             warning += (
-                f" Folder access is ON: both models can read any file in {self.root or 'the project folder'}. Codex reads it with shell commands "
+                f" Folder access is ON: the Claude and Codex members can read any file in {self.root or 'the project folder'}. Codex reads it with shell commands "
                 "inside its read-only sandbox. Keep secrets and unfiled material you do not want to send out of this folder."
             )
         if c["web"]:
@@ -939,7 +1076,9 @@ class Desk:
             warning += " The review pauses for you at checkpoints" + (
                 f" and continues with the recommended option after {c['wait']} minutes." if c["wait"] else "."
             )
-        focus = [f"{a.upper()} EXTRA FOCUS\n{c[a]}" for a in T.AGENTS if c[a].strip()]
+        focus = [
+            f"EXTRA FOCUS FOR {x['name'].upper()}\n{x['focus']}" for x in T.council(c) if x["focus"].strip()
+        ]
         content = "\n\n".join(
             [
                 P.describe(c),
@@ -1057,8 +1196,10 @@ class Desk:
             self.qbutton.pack_forget()
 
     def check(self):
+        members = T.council(self.current() if self.peer() else {})
+
         def work(log, stop):
-            clients.check(T.AGENTS, log)
+            clients.check_council(clients.member_settings(members), log)
             if clients.managed_offline():
                 log("Network disabled in this environment.")
             log("Local sign-in check only. No model request or live connection test.")

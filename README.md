@@ -2,18 +2,19 @@
 
 ![Areopagus: great minds don't think alike. Four AI agents stand around a voting urn on a hill at night, and an owl tosses in the deciding pebble.](docs/banner.png)
 
-**A council of AI agents for work that takes real thinking. You break the ties.** Areopagus makes AI agents work on the same document as peers. Each writes its own complete version, they review all the versions without knowing who wrote which, and one final is agreed, merged and checked. You step in only when they disagree or need a decision.
+**A council of AI agents for work that takes real thinking. You break the ties.** Areopagus makes AI agents work on the same document as peers. Members write their own complete versions, everyone ranks all the versions without knowing who wrote which, and one final is agreed, merged and checked. You step in only when they disagree or need a decision.
 
-It starts with two agents, Claude Code and OpenAI Codex. More are planned.
+A council has two to five members from Claude Code, OpenAI Codex and Google's Antigravity CLI (Gemini). Each member either drafts and votes, or only reviews and advises.
 
-> **The name.** In Greek myth the Areopagus, the Hill of Ares in Athens, is where the gods held the first trial. In Aeschylus' *Eumenides*, Athena founds a court there to hear Orestes: Apollo and the Furies argue their sides, the jurors vote in secret with pebbles, the votes come out even, and Athena's vote decides. Here two models argue for their versions, vote blind, and you decide when they split.
+> **The name.** In Greek myth the Areopagus, the Hill of Ares in Athens, is where the gods held the first trial. In Aeschylus' *Eumenides*, Athena founds a court there to hear Orestes: Apollo and the Furies argue their sides, the jurors vote in secret with pebbles, the votes come out even, and Athena's vote decides. Here the models argue for their versions, vote blind, and you decide when they split.
 
 ## Why use it
 
 - **Not just for code.** Many tools that pair AI agents are built for code review and debugging. Areopagus is for the thinking and writing you would normally do, review and revise yourself: brainstorming, articles and other content, system architecture, research papers, product specifications, proposals, technical reports, decision memos and test plans.
 - **Independent work first.** The agents write complete versions separately before they see each other's, so you get different ideas instead of one idea with comments.
 - **Blind judging.** Versions are reviewed with the authors hidden and in random order.
-- **No agent is in charge.** The stronger version becomes the base, whoever wrote it, and the other agent has to check the result.
+- **No agent is in charge.** The stronger version becomes the base, whoever wrote it, and every other member has to check the result.
+- **Your council.** Mix companies and models, and choose who drafts and who only advises. An adviser has no version to defend.
 - **Evidence over confidence.** At the Quality level, a serious objection must quote the passage and its evidence, or it counts as minor.
 - **You break the ties.** When the agents split or have a question, you see the options with a recommendation. You can also let it continue on its own.
 - **Long work in stages.** A paper or a design moves from outline to draft to revision, and each stage builds on the agreed results before it.
@@ -23,40 +24,56 @@ It can also discuss or draft code inside a document, but it never edits your sou
 
 ## About the app
 
-Areopagus is a small desktop app (Python and Tkinter, no other dependencies), with an optional page that runs it as a Claude desktop app. It drives the official Claude Code and Codex command-line tools you already have installed and signed in. It never handles your credentials.
+Areopagus is a small desktop app (Python and Tkinter, no other dependencies), with an optional page that runs it as a Claude desktop app. It drives the official command-line tools of Claude Code, Codex and Antigravity that you already have installed and signed in. You need only the ones on your council. It never handles your credentials.
 
-> Status: early. Both CLIs change their command-line options often. Areopagus checks for every option it needs and stops before sending anything if one is missing. Please open an issue when that happens.
+> Status: early. These CLIs change their command-line options often. Areopagus checks for every option it needs and stops before sending anything if one is missing. Please open an issue when that happens.
 
 ## How a stage works (Peer mode)
 
 ```
-  Claude draft ─┐                     ┌─ Claude review ─┐
-                ├─ versions A and B ──┤  (authors hidden) ├─ base vote ─ merge ─ check ─ (answer objections)
-  Codex draft  ─┘                     └─ Codex review  ─┘        │
-                                                                 └─ you decide if the votes split
+  members who draft ─ versions A, B, C… ─ everyone ranks them blind ─ merge ─ everyone else checks ─ audits ─ final
+                                               │
+                                               └─ you decide when there is no majority
 ```
 
-1. **Two drafts.** Both models get the same task and write a complete version independently.
-2. **Blind cross-review.** Each reviews both versions, labelled A and B in random order. Problems are marked MUST-FIX or MINOR, and each model votes for the better base. Models tend to favour their own writing, so neither is told which version is its own, and every request is a fresh session.
-3. **Base.** If both votes agree, that version is the base. If they split, the version with fewer must-fix problems is recommended, and you choose if checkpoints are on.
-4. **Merge.** The base author fixes valid problems and merges the best details of the other version, with a decision log.
-5. **Check.** The other model checks the merged result. If it objects, the base author concedes or answers each objection once.
+1. **Drafts.** Every drafting member gets the same task and writes complete versions independently.
+2. **Blind ranking.** Every member, advisers included, ranks all versions, labelled A, B, C and so on in random order with the authors hidden. Problems are marked MUST-FIX or MINOR. Models tend to favour their own writing, so nobody is told which version is theirs, and every request is a fresh session. Advisers also say what every version is missing.
+3. **Base.** The version that a majority ranks first becomes the base. A majority counts only if members from more than one company are in it, because models from one company tend to like the same writing. Without such a majority the best combined ranking is recommended, and you choose if checkpoints are on.
+4. **Merge.** The base author fixes valid problems and merges the best details of the other versions and the advice, with a decision log.
+5. **Check.** Every other member checks the merged result. The author concedes or answers each objection, and only the members who objected check again.
 
-A stage marked `(quick)` is cheaper: one model drafts, the other reviews, and the drafter finalizes. Nothing more is sent when the reviewer agrees.
+A stage marked `(quick)` is cheaper: one member drafts, the others review, and the drafter finalizes. Nothing more is sent when all reviewers agree.
 
-At the Standard level a full stage uses 6 or 7 requests and a quick stage 2 or 3.
+### The council
+
+Choose the members on the setup page of the app, or with **Council** in the window. Two buttons cover the usual choices, and you can change each member separately:
+
+- **Everyone drafts.** The most variety, and the most requests.
+- **Some only advise** (**One draft per company** in the window). For example two members draft and a third ranks, advises, checks and audits. An odd number of voters means fewer ties.
+
+At least two members must draft. A new project starts with Claude and Codex, both drafting.
 
 ### Quality level (default)
 
 Peer mode has two levels, set with **Level**. **Quality** spends more work on each stage, because research on multi-agent debate found that most of the gain comes from independent attempts and a good choice between them rather than from long back-and-forth ([Choi et al., NeurIPS 2025](https://arxiv.org/abs/2508.17536)):
 
-1. **Four independent versions.** Each model writes two; the second deliberately takes a different approach. Each draft ends with a self-check against the quality criteria, which reviewers do not see.
-2. **Blind ranking of all four.** Both models rank every version, authors hidden. The best combined ranking becomes the base.
-3. **Evidence-backed problems.** Every must-fix has to quote the passage and its evidence. Without both it counts as minor, and no one changes correct text because a point sounds confident.
-4. **Up to three rounds** of objections and answers, until the checking model agrees.
-5. **Fresh final audits.** Both models score the final against each criterion in new sessions. If either finds a remaining must-fix, the base author makes one correction round.
+1. **Two versions from each drafting member.** The second deliberately takes a different approach. Each draft ends with a self-check against the quality criteria, which reviewers do not see.
+2. **Evidence-backed problems.** Every must-fix has to quote the passage and its evidence. Without both it counts as minor, and no one changes correct text because a point sounds confident.
+3. **Up to three rounds** of objections and answers, until the checking members agree.
+4. **Fresh final audits.** Every member scores the final against each criterion in a new session. If anyone finds a remaining must-fix, the base author makes one correction round.
 
-Quick stages at the Quality level also get the final audits. A full Quality stage uses 10 to 16 requests and a quick one 4 to 6. **Standard** is the lighter protocol above: 6 or 7 requests per full stage. Runs saved before levels existed stay Standard.
+**Standard** uses one version from each drafting member, one round of objections and no audits.
+
+Requests per stage:
+
+| Council | Quality, full | Quality, quick | Standard, full | Standard, quick |
+|---|---|---|---|---|
+| 2 members, both draft | 10–16 | 4–6 | 6–7 | 2–3 |
+| 3 members, 2 draft | 13–21 | 6–8 | 8–9 | 3–4 |
+| 3 members, all draft | 15–23 | 6–8 | 9–10 | 3–4 |
+| 4 members, 2 draft | 16–26 | 8–10 | 10–11 | 4–5 |
+
+Reviews started before councils existed keep their two members and resume as they were.
 
 ### Stages and templates
 
@@ -81,7 +98,7 @@ Templates fill in stages and quality criteria that you can edit:
 Choose when the review asks you:
 
 - **Off**: no pauses. Questions go to `Open_Questions.md`, and later stages use the recommended options.
-- **When they disagree or need me**: pauses when the blind votes split, when an objection remained, or when they have questions for you.
+- **When they disagree or need me**: pauses when the blind votes give no majority, when an objection remained, or when they have questions for you.
 - **After every stage**: pauses after each stage.
 
 A checkpoint shows their questions, each with a recommended option, the agreed result and how it was decided. You can accept (the recommended options are used unless your comments say otherwise), revise the stage with your comments, or finish with the current result. Your comments go to every later request.
@@ -94,15 +111,17 @@ A checkpoint shows their questions, each with a recommended option, the agreed r
 
 ## Turn modes
 
-Three older modes give each model a fixed role and a planned turn split: **Collaborate**, **Quick review** and **Adversarial**. They keep client sessions between turns and end with a `Recommendation.md`.
+Three older modes give Claude and Codex a fixed role each and a planned turn split: **Collaborate**, **Quick review** and **Adversarial**. They keep client sessions between turns and end with a `Recommendation.md`.
 
 ## Requirements
 
 - Python 3.10 or later with Tkinter. The python.org installers for Windows and macOS include it. On Linux install your distribution's `python3-tk`; with Homebrew, `brew install python-tk`.
-- [Claude Code](https://docs.claude.com/en/docs/claude-code/overview), installed and signed in.
-- [Codex CLI](https://github.com/openai/codex), installed and signed in.
+- The CLIs of your council members, installed and signed in:
+  - [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) for Claude members.
+  - [Codex CLI](https://github.com/openai/codex) for OpenAI members.
+  - [Antigravity CLI](https://antigravity.google/docs/cli/overview) (`agy`) for Gemini members. It is a separate install from the Antigravity app. Run `agy login` once.
 
-Areopagus finds each CLI in this order: the path in `AREOPAGUS_CLAUDE` or `AREOPAGUS_CODEX`, your `PATH`, then the copy bundled with the VS Code extension. On Windows, an npm `.cmd` shim is followed to the real `.exe`.
+Areopagus finds each CLI in this order: the path in `AREOPAGUS_CLAUDE`, `AREOPAGUS_CODEX` or `AREOPAGUS_GEMINI`, your `PATH`, then the copy bundled with the VS Code extension. On Windows, an npm `.cmd` shim is followed to the real `.exe`. For `agy` its own install folder comes before `PATH`, because the Antigravity app can add a launcher with the same name.
 
 ## Start
 
@@ -114,7 +133,7 @@ Windows (double-click `start.cmd`, or use a terminal):
 
 ```
 start.cmd          opens the window
-start.cmd check    checks both CLIs, sign-ins, versions and options; sends no prompt
+start.cmd check    checks Claude and Codex: sign-ins, versions and options; sends no prompt
 start.cmd test     runs the offline tests; no model calls
 ```
 
@@ -164,16 +183,18 @@ Runs can be resumed after any stop. Completed replies are never requested again.
 ## Access and privacy
 
 - By default the models see only the files you add. They run with no tools, no shell and no web access.
-- **Let both read the project folder** gives both models read-only access to the project folder so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. Keep secrets out of that folder.
+- **Let Claude and Codex read the project folder** gives those members read-only access so they can check facts. Claude is blocked from `Team_Reviews`. Codex reads with shell commands inside its read-only sandbox and is told not to open `Team_Reviews`. Keep secrets out of that folder.
 - **Web search** allows public checks. Search queries leave your machine.
-- Materials and replies go to Anthropic and OpenAI under your own accounts. Check what you share in the preview.
+- **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed.
+- Google may use what you send through Antigravity to improve its products unless you turn that off: run `agy`, type `/config` and switch off **Enable Telemetry**. Do this before you send confidential work.
+- Materials and replies go to the companies of your council members under your own accounts. The preview names them and shows what is sent.
 - Treat model output as untrusted. Areopagus never edits your source files or runs model output.
 
 ## Models and usage
 
-**Models** sets the default model and reasoning effort for each CLI. The Claude and Codex pickers at the top of each project override the model for that project; **Default** uses the Models setting. The lists offer Opus 5.6, Fable 5.2, Opus 5.5 and Sonnet 5.6 for Claude and GPT-6.3 Astra for Codex, and you can type any other model name. **Check accounts** stops before sending if a CLI is too old for the chosen model (Opus 5.6 needs Claude Code 2.1.354 or later, Fable 5.2 needs 2.1.321 or later).
+Each council member has its own model. The lists offer Opus 5.6, Fable 5.2, Opus 5.5 and Sonnet 5.6 for Claude, GPT-6.3 Astra for Codex, and Gemini 4 Neon and Gemini 4 Carbon for Gemini, and you can type any other model name. **Models** sets the reasoning effort per company and the model a member uses when it is left on default. **Check accounts** stops before sending if a CLI is too old for the chosen model (Opus 5.6 needs Claude Code 2.1.354 or later, Fable 5.2 needs 2.1.321 or later) or your Google plan does not offer the chosen Gemini model.
 
-The Models setting applies to every review. Leave the model blank for the CLI's default. Effort defaults to `high` for both; for the best results choose `max` for Claude and `xhigh` for Codex, if your Codex CLI accepts it. Claude Code uses the highest level the model supports at or below the one you pick. Each reply records the model and effort used; for Codex the model is the one requested, because Codex does not report it. Each request may take up to 60 minutes.
+Leave a default model blank for the CLI's own default. Effort defaults to `high`; for the best results choose `max` for Claude and `xhigh` for Codex, if your Codex CLI accepts it. Carbon stops at `high`. Claude Code uses the highest level the model supports at or below the one you pick. Each reply records the model and effort used; for Codex the model is the one requested, because Codex does not report it. Each request may take up to 60 minutes.
 
 Areopagus runs the CLIs exactly as installed. Each person signs in with their own accounts, and every request counts against their own plans and usage limits. Peer mode sends the materials in every request, so it uses more tokens than a single chat. Check each provider's terms for your use.
 
@@ -190,7 +211,7 @@ Use those for code and quick decisions. Areopagus is for longer documents built 
 
 ```
 clients.py    CLI discovery, command lines, output parsing
-team.py       settings, templates, turn modes, run records
+team.py       settings, templates, council members, turn modes, run records
 peer.py       Peer mode: stages, blind review, merge, checkpoints, budget
 desk.py       the window
 selftest.py   offline tests with synthetic replies
@@ -198,12 +219,12 @@ selftest.py   offline tests with synthetic replies
 
 Contributions are welcome. Please run `start.cmd test` or `sh start.sh test` before opening a pull request.
 
-### Planned
+### Adding another CLI
 
-- More agents, such as Gemini. Today the app assumes exactly two, so this needs a connection for each new CLI and voting, merging and checking steps that work with three or more.
+`clients.py` holds one branch per CLI in `locate`, `check`, `command` and `decode`. Add the company to `COMPANIES` in `team.py` and its models to `CHOICES`. Voting, merging and checking already work with any mix of two to five members.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
 
-Not affiliated with or endorsed by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex and ChatGPT are trademarks of OpenAI.
+Not affiliated with or endorsed by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic. Codex and ChatGPT are trademarks of OpenAI. Gemini and Antigravity are trademarks of Google.

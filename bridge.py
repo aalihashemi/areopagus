@@ -17,7 +17,7 @@ import team as T
 import peer as P
 from team import clients, Stop, require
 
-PROTOCOL = 1
+PROTOCOL = 2
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -135,6 +135,7 @@ class Bridge:
         c = T.upgrade(T.defaults() | c)
         require(c["mode"] == T.PEER, "This app runs Peer reviews. Use the desktop window for the turn modes.")
         c["seed"] = ""
+        c["members"] = T.name_members(c["members"])  # names and ids always follow the chosen models
         return c
 
     def live(self, folder):
@@ -149,6 +150,8 @@ class Bridge:
             platform=sys.platform,
             defaults=T.defaults(),
             templates=T.TEMPLATES,
+            companies=T.COMPANIES,
+            max_members=T.MAX_MEMBERS,
             checkpoints=T.CHECKPOINTS,
             levels=T.QUALITY_LEVELS,
             choices=clients.CHOICES,
@@ -230,7 +233,12 @@ class Bridge:
         turned = c["mode"] != T.PEER
         if turned:  # a turn-mode profile keeps its task and files; its fixed roles do not apply here
             c |= dict(mode=T.PEER, seed="") | {a: "" for a in T.AGENTS if c[a] == T.V1_ROLES[a]}
-        return dict(config=c, converted=turned)
+        return dict(config=self.with_members(c), converted=turned)
+
+    @staticmethod
+    def with_members(c):
+        """Setups from before councils had Claude and Codex, both drafting. Show them as members."""
+        return c | dict(members=T.name_members(T.council(c)), claude="", codex="")
 
     def do_save_profile(self, root, config, name=""):
         root = self.root(root)
@@ -271,8 +279,8 @@ class Bridge:
 
     def do_accounts(self, config=None):
         lines = []
-        models = clients.models_for(config) if config else None
-        clients.check(T.AGENTS, lines.append, models)
+        c = self.config(config) if config else T.defaults()
+        clients.check_council(clients.member_settings(T.council(c)), lines.append)
         if clients.managed_offline():
             lines.append("Network disabled in this environment.")
         return lines
@@ -280,16 +288,21 @@ class Bridge:
     # ---------- previews: nothing is sent until the app returns the token of what it showed ----------
     def do_estimate(self, config):
         c = self.config(config)
+        P.validate(c | dict(brief=c["brief"].strip() or "-", title=c["title"].strip() or "-"))
         lo, hi = P.estimate(c)
-        return dict(lo=lo, hi=hi, stages=P.parse_stages(c["stages"]))
+        return dict(
+            lo=lo,
+            hi=hi,
+            stages=P.parse_stages(c["stages"]),
+            council=T.council_line(T.council(c)),
+            members=self.people(c),
+        )
 
     def warnings(self, root, c):
-        out = [
-            "Materials and replies go to Anthropic and OpenAI on your signed-in accounts. Usage limits apply. Check for confidential data and credentials."
-        ]
+        out = P.recipients(c)
         if c["folder"]:
             out.append(
-                f"Folder access is on: both models can read any file in {root}. Codex reads it with shell commands inside its "
+                f"Folder access is on: the Claude and Codex members can read any file in {root}. Codex reads it with shell commands inside its "
                 "read-only sandbox. Keep secrets and unfiled material you do not want to send out of this folder."
             )
         if c["web"]:
@@ -312,7 +325,11 @@ class Bridge:
             "QUALITY CRITERIA\n" + (c["criteria"].strip() or "(none given)"),
             "STAGES\n" + c["stages"].strip(),
         ]
-        parts += [f"{a.upper()} EXTRA FOCUS\n{c[a].strip()}" for a in T.AGENTS if c[a].strip()]
+        parts += [
+            f"EXTRA FOCUS FOR {m['name'].upper()}\n{m['focus'].strip()}"
+            for m in T.council(c)
+            if m["focus"].strip()
+        ]
         return "\n\n".join(parts + ["SOURCES\n" + (text or "(brief only)")])
 
     def shown(self, root, c, text, token, done=0):
@@ -327,12 +344,23 @@ class Bridge:
             warnings=self.warnings(root, c),
             content=self.content(c, text),
             chars=len(text),
-            models=clients.models_for(c),
+            council=self.people(c, clients.member_settings(T.council(c))),
             web=c["web"],
             folder=c["folder"],
             busy=bool(self.job),
             token=token,
         )
+
+    @staticmethod
+    def people(c, settings=None):
+        """The members as the app shows them."""
+        members = T.council(c)
+        short = T.short_names(members)
+        return [
+            dict(id=m["id"], name=m["name"], short=short[m["id"]], provider=m["provider"], role=m["role"])
+            | (settings[m["id"]] if settings else {})
+            for m in members
+        ]
 
     @staticmethod
     def token(c, text):
@@ -406,7 +434,7 @@ class Bridge:
         )
         if not P.is_peer(raw):
             c |= {a: "" for a in T.AGENTS if c[a] == T.V1_ROLES[a]}
-        return dict(root=str(root), config=c)
+        return dict(root=str(root), config=self.with_members(c))
 
     # ---------- running ----------
     def submit(self, folder):
@@ -540,13 +568,15 @@ class Bridge:
         c = s["settings"]
         stages = P.parse_stages(c["stages"])
         done, planned = P.progress(s)
+        eng = P.Run(folder, lambda m: None, threading.Event(), None)
         busy = s["attempts"][-1] if s["attempts"] and not s["attempts"][-1].get("done") else None
         info = self.base_info(folder, s, done, planned)
         return info | dict(
             peer=True,
             level=P.level(c),
             stages=stages,
-            lead=[c["editor"] if c["editor"] in T.AGENTS else T.AGENTS[k % 2] for k in range(len(stages))],
+            council=self.people(c),
+            lead=[eng.lead(k) for k in range(len(stages))],
             budget=c["budget"] + s.get("extra", 0),
             checkpoints=c["checkpoints"],
             current=(
@@ -571,21 +601,20 @@ class Bridge:
                 k: dict(choice=v["choice"], comment=v["comment"], auto=v["auto"])
                 for k, v in s["owner"].items()
             },
-            votes=self.votes(folder, stages),
+            votes=self.votes(eng),
         )
 
-    def votes(self, folder, stages):
+    def votes(self, eng):
         """Each reviewer's blind order, with versions named again now that the reviews are saved."""
-        eng = P.Run(folder, lambda m: None, threading.Event(), None)
         out = []
-        for k, st in enumerate(stages):
+        for k, st in enumerate(eng.stages):
             if st["quick"]:
                 continue
             letters = eng.letters(k)
-            for n in T.AGENTS:
+            for n in eng.seats:
                 r = eng.done.get(f"s{k+1}.review.{n}")
                 if r:
-                    order, fixes = P.ranking_of((folder / r["file"]).read_text("utf8"), list(letters))
+                    order, fixes = P.ranking_of((eng.folder / r["file"]).read_text("utf8"), list(letters))
                     out.append(
                         dict(
                             stage=k,
@@ -601,6 +630,7 @@ class Bridge:
         info = self.base_info(folder, s, len(h), len(s["order"]))
         return info | dict(
             peer=False,
+            council=self.people({}),
             stages=[],
             votes=[],
             owner={},

@@ -1,6 +1,7 @@
-"""Peer mode. Claude and Codex each write full versions, review all versions blind, agree one final and check it.
-Quality level adds a second independent version from each model, evidence-backed objections, up to three rounds
-of objections and answers, and fresh final audits by both models. Work runs in stages, resumes after any stop,
+"""Peer mode. A council of two to five members works on the same task. Members who draft write full versions; every
+member then ranks all versions blind, checks the merged final and audits it. Members who only advise write no version.
+Quality level adds a second independent version from each drafting member, evidence-backed objections, up to three
+rounds of objections and answers, and fresh final audits by everyone. Work runs in stages, resumes after any stop,
 respects a request budget and can pause for the owner's review, comments or choice between recommended options.
 """
 
@@ -12,8 +13,7 @@ import clients
 from clients import Stop, require
 
 AGENTS = T.AGENTS
-OTHER = {"claude": "codex", "codex": "claude"}
-NAMES = {"claude": "Claude", "codex": "Codex"}
+COUNT = {2: "two", 3: "three", 4: "four", 5: "five"}
 END = "END_REVIEW"
 REVISIONS = 3  # owner revision rounds allowed per stage
 DEBATE_ROUNDS = 3  # rounds of objections and answers at the Quality level
@@ -97,32 +97,70 @@ def validate(c):
     require(level(c) in T.QUALITY_LEVELS, "Unknown level.")
     require(c["checkpoints"] in T.CHECKPOINTS, "Unknown checkpoint setting.")
     require(type(c["wait"]) == int and 0 <= c["wait"] <= 720, "Auto-continue must be 0 to 720 minutes.")
-    require(type(c["budget"]) == int and 3 <= c["budget"] <= 200, "Request budget must be 3 to 200.")
-    require(c["editor"] in (*AGENTS, "auto"), "Unknown lead.")
+    require(type(c["budget"]) == int and 3 <= c["budget"] <= 300, "Request budget must be 3 to 300.")
+    members = T.council(c)
+    ids = [m["id"] for m in members]
+    require(2 <= len(members) <= T.MAX_MEMBERS, "Choose 2 to 5 council members.")
+    require(
+        len(set(ids)) == len(ids)
+        and all(re.fullmatch(r"[a-z]{1,24}", x) for x in ids)
+        and all(m["provider"] in T.COMPANIES and m["role"] in T.ROLES and m["name"] for m in members),
+        "Check the council members.",
+    )
+    require(len(drafting(members)) >= 2, "At least two members must draft, so there is something to compare.")
+    require(c["editor"] in (*AGENTS, *ids, "auto"), "Unknown lead.")
     require(all(type(c[k]) == bool for k in ("web", "folder", "native", "early")), "Check the settings.")
     require(len(c["criteria"]) < 4000 and len(c["brief"]) < 40000, "Shorten the brief or quality criteria.")
     require(c["template"] in T.TEMPLATES or c["template"] == "Custom", "Unknown template.")
     require(
-        all(clients.valid_model(str(c.get(a + "_model") or "")) for a in AGENTS),
-        "Use a plain model name, or leave the project model on Default.",
+        all(clients.valid_model(m["model"]) for m in members),
+        "Use a plain model name, or leave the model on Default.",
     )
     return stages
+
+
+def drafting(members):
+    return [m["id"] for m in members if m["role"] == "draft"]
+
+
+def access_of(c, m):
+    """Which of the optional permissions a member gets. The Gemini member only ever sees the text it is sent."""
+    return (c["folder"], c["web"]) if m["provider"] != "gemini" else (False, False)
+
+
+def recipients(c):
+    """Who receives the material, and what the owner should know about it."""
+    members = T.council(c)
+    firms = [T.COMPANIES[p] for p in dict.fromkeys(m["provider"] for m in members)]
+    out = [
+        f"Materials and replies go to {T.listed(firms)} on your signed-in accounts. Usage limits apply. Check for "
+        "confidential data and credentials."
+    ]
+    if "Google" in firms:
+        out.append(
+            "Google may use what the Gemini member reads to improve its products unless you turned that off: run agy, "
+            "type /config and switch off Enable Telemetry. Do this before sending confidential work."
+            + (" It never gets folder or web access." if c["folder"] or c["web"] else "")
+        )
+    return out
 
 
 def estimate(c):
     """Fewest and most requests without owner revisions."""
     q = level(c) == "Quality"
+    members = T.council(c)
+    n, d = len(members), len(drafting(members))
     lo = hi = 0
     for s in parse_stages(c["stages"]):
         if s["quick"]:
-            lo += 2 + (2 if q else 0)
-            hi += 3 + (3 if q else 0)
+            lo += n + (n if q else 0)
+            hi += n + 1 + (n + 1 if q else 0)
         elif q:
-            lo += 4 + 2 + 1 + 1 + 2
-            hi += 4 + 2 + 1 + 2 * DEBATE_ROUNDS + 2 + 1
+            lo += 2 * d + n + 1 + (n - 1) + n
+            hi += 2 * d + n + 1 + n * DEBATE_ROUNDS + n + 1
         else:
-            lo += 6
-            hi += 7
+            lo += d + n + 1 + (n - 1)
+            hi += d + n + 1 + n
     return lo, hi
 
 
@@ -135,6 +173,7 @@ def describe(c):
     return (
         f"Peer, {level(c)}   •   "
         + "  →  ".join(s["title"] + (" (quick)" if s["quick"] else "") for s in stages)
+        + (f"\nCouncil: {T.council_line(c['members'])}" if c.get("members") else "")
         + f"\nAbout {lo}–{hi} requests   •   budget {c['budget']}   •   checkpoints: {c['checkpoints'].lower()}"
         + (
             (f", auto-continue after {c['wait']} min" if c["wait"] else ", waits for you")
@@ -359,7 +398,7 @@ def label(key, stages):
     num = step[len(word) :]
     what = {
         "draft": "independent draft",
-        "review": "blind review of the versions",
+        "review": "blind review of the versions" if not stages[k]["quick"] else "review of the draft",
         "merge": "merge into one final",
         "check": "check of the merged final",
         "respond": "answer to objections",
@@ -396,6 +435,11 @@ class Run:
         self.root = folder.parent.parent
         self.q = level(self.c) == "Quality"
         self.stages = parse_stages(self.c["stages"])
+        self.members = T.council(self.c)
+        self.member = {m["id"]: m for m in self.members}
+        self.seats = [m["id"] for m in self.members]
+        self.drafters = drafting(self.members)
+        self.older = not self.c.get("members")  # reviews saved before councils keep their file names
         self.done = {r["key"]: r for r in self.s["results"]}
         self.notes = []
         self.finals = []
@@ -405,17 +449,25 @@ class Run:
     def save(self):
         T.save(self.path, self.s)
 
+    def name(self, a):
+        return self.member[a]["name"]
+
     def lead(self, k):
         e = self.c["editor"]
-        return e if e in AGENTS else AGENTS[k % 2]
+        fits = [a for a in self.drafters if e in (a, self.member[a]["provider"])]
+        return fits[0] if fits else self.drafters[k % len(self.drafters)]
 
     def ids(self):
-        return list(AGENTS) + ([a + "2" for a in AGENTS] if self.q else [])
+        return list(self.drafters) + ([a + "2" for a in self.drafters] if self.q else [])
 
     def vname(self, v):
         if not self.q:
-            return f"{NAMES[author(v)]}'s version"
-        return f"{NAMES[author(v)]}'s {'second' if v.endswith('2') else 'first'} version"
+            return f"{self.name(author(v))}'s version"
+        return f"{self.name(author(v))}'s {'second' if v.endswith('2') else 'first'} version"
+
+    def step(self, base, who):
+        """Record key of a step that every checking member does."""
+        return base if self.older else f"{base}.{who}"
 
     def call(self, key, name, prompt):
         if key in self.done:
@@ -431,20 +483,25 @@ class Run:
             len(prompt) < PROMPT_LIMIT, "Context too large for one request. Select fewer or shorter files."
         )
         self.log(
-            f"Request {used+1}   {NAMES[name]}   •   {label(key,self.stages)}   •   {len(prompt):,} characters"
+            f"Request {used+1}   {self.name(name)}   •   {label(key,self.stages)}   •   {len(prompt):,} characters"
         )
         self.s["attempts"].append(dict(name=name, key=key, started=T.stamp(), prompt_sha256=T.digest(prompt)))
         self.s.update(status="running", current=key)
         self.s.pop("reason", None)
         self.save()
-        extra = {"root": self.root} if self.c["folder"] else {}
-        raw, _, usage, model = self.service(name, prompt, self.folder, None, False, self.c["web"], **extra)
+        read, web = access_of(self.c, self.member[name])
+        extra = {"root": self.root} if read else {}
+        raw, _, usage, model = self.service(name, prompt, self.folder, None, False, web, **extra)
+        if clients.TOOL_NOTE in (model or ""):
+            self.log(
+                f"Warning   •   {self.name(name)} {model[model.index(clients.TOOL_NOTE):]}, although its tools are blocked"
+            )
         try:
             body = finish(raw)
         except Stop:
             T.write(self.folder / f"Unfinished_{len(self.s['attempts']):02}.txt", raw or "")
             raise
-        fn = f"{used+1:02}_{filename(key)}_{NAMES[name]}.md"
+        fn = f"{used+1:02}_{filename(key)}_{name.title()}.md"
         T.write(self.folder / fn, body + "\n")
         r = dict(key=key, name=name, file=fn, sha=T.digest(body), usage=usage, model=model, origin="client")
         self.s["results"].append(r)
@@ -495,10 +552,10 @@ class Run:
         return answer
 
     # ----- prompts -----
-    def scope(self):
-        c = self.c
+    def scope(self, name):
+        read, web = access_of(self.c, self.member[name])
         parts = []
-        if c["folder"]:
+        if read:
             parts.append(
                 "You may read files in the project folder to check facts. Use tools only to read. Do not open anything under Team_Reviews. Name the files you rely on."
             )
@@ -506,7 +563,7 @@ class Run:
             parts.append("Use only the supplied material and the files' text below. Do not read other files.")
         parts.append(
             "You may use web search for public, non-confidential checks only, with source URLs for facts you verified. If search is unavailable, say so."
-            if c["web"]
+            if web
             else "No external search. Say what still needs checking."
         )
         return " ".join(parts)
@@ -514,22 +571,29 @@ class Run:
     def prompt(self, name, k, kind, parts, work):
         st = self.stages[k]
         c = self.c
+        m = self.member[name]
         head = [
             f"Request type: {kind}",
-            f"You are {NAMES[name]}, one of two peer AI collaborators (Claude and Codex) working for the project owner. "
-            "Neither of you leads: the stronger work is kept, whoever wrote it. Quality matters more than brevity.",
+            f"You are {m['name']}, one of {COUNT[len(self.seats)]} AI council members ({T.listed(self.name(a) for a in self.seats)}) "
+            "working for the project owner. No member is in charge: the stronger work is kept, whoever wrote it. Quality matters more than brevity."
+            + (
+                " You write no version of your own. Your job is to judge, advise and check, so be thorough and impartial."
+                if m["role"] == "advise"
+                else ""
+            ),
             "Project: " + c["title"],
             "Task agreed by the project owner:",
             c["brief"].strip(),
             "Quality criteria:",
             c["criteria"].strip() or "(none given)",
         ]
-        if c[name].strip():
-            head += ["The owner asked you to give extra attention to:", c[name].strip()]
+        focus = (m.get("focus") or "").strip()
+        if focus:
+            head += ["The owner asked you to give extra attention to:", focus]
         head += [
             f"Stage {k+1} of {len(self.stages)}: {st['title']}",
             "This stage must deliver: " + st["task"],
-            self.scope(),
+            self.scope(name),
             RULES,
         ]
         context = []
@@ -555,7 +619,7 @@ class Run:
 
     def p_draft(self, n, k, second=False):
         work = (
-            "Write your complete version of this stage's deliverable on your own. The other model is writing its own version, "
+            "Write your complete version of this stage's deliverable on your own. Other members are writing their own versions, "
             "which you will not see yet. Be concrete and complete: your version may become the base of the final.\n"
         )
         if second:
@@ -575,29 +639,34 @@ class Run:
     def p_review(self, n, k, drafts, letters):
         versions = [f"VERSION {x}\n{without(drafts[v],'self-check')}" for x, v in letters.items()]
         ls = list(letters)
-        count = {2: "Two", 4: "Four"}.get(len(ls), str(len(ls)))
-        work = (
-            f"{count} independent versions of this stage are above, labelled {', '.join(ls)} in random order. Their authors are hidden "
-            "and some may be your own: judge each strictly on the task and the criteria, not on familiar style.\nUse these headings:\n"
-            + "".join(
-                f"## Version {x} — strengths, then problems. Label each problem MUST-FIX (wrong, unsupported or missing something required) or MINOR.\n"
-                for x in ls
-            )
-            + "## Ranking — every version from best to worst as the base for the final, with reasons.\n"
-            "## Take from the other versions — specific details worth merging into the best version, each with its version letter and a reason.\n"
-            + QUESTION_RULE
-            + (EVIDENCE_RULE if self.q else "")
-            + "\nThen end with these lines before END_REVIEW:\nRANK: "
-            + ", ".join(ls)
-            + "   (reordered, best first)\n"
-            + "\n".join(f"MUST_FIX_{x}: <number>" for x in ls)
+        advise = self.member[n]["role"] == "advise"
+        work = f"{len(ls)} independent versions of this stage are above, labelled {', '.join(ls)} in random order. Their authors are hidden" + (
+            " and none is yours: judge each strictly on the task and the criteria.\n"
+            if advise
+            else " and some may be your own: judge each strictly on the task and the criteria, not on familiar style.\n"
+        ) + "Use these headings:\n" + "".join(
+            f"## Version {x} — strengths, then problems. Label each problem MUST-FIX (wrong, unsupported or missing something required) or MINOR.\n"
+            for x in ls
+        ) + "## Ranking — every version from best to worst as the base for the final, with reasons.\n" "## Take from the other versions — specific details worth merging into the best version, each with its version letter and a reason.\n" + (
+            "## Missing from every version — your own advice: what none of them does that the final should do, and exactly how.\n"
+            if advise
+            else ""
+        ) + QUESTION_RULE + (
+            EVIDENCE_RULE if self.q else ""
+        ) + "\nThen end with these lines before END_REVIEW:\nRANK: " + ", ".join(
+            ls
+        ) + "   (reordered, best first)\n" + "\n".join(
+            f"MUST_FIX_{x}: <number>" for x in ls
         )
         return self.prompt(n, k, "BLIND REVIEW", versions, work)
+
+    def reviewed(self, reviews, note=""):
+        return [f"REVIEW BY {self.name(n).upper()}{note}\n{body}" for n, body in reviews.items()]
 
     def p_merge(self, base, k, drafts, reviews, letters, why):
         a = author(base)
         key = (
-            "(In the reviews, "
+            " (In the reviews, "
             + ", ".join(f"version {x} was {self.vname(v)}" for x, v in letters.items())
             + ".)"
         )
@@ -607,11 +676,11 @@ class Run:
             for v in self.ids()
             if v != base
         ]
-        parts += [f"REVIEW BY {NAMES[n].upper()} {key}\n{reviews[n]}" for n in AGENTS]
+        parts += self.reviewed(reviews, key)
         work = (
             f"{self.vname(base)} was chosen as the base because {why}. Produce the agreed final for this stage. Start from the base, fix "
-            "every valid MUST-FIX problem raised against it, and merge the worthwhile details from the other versions. Credit "
-            "contributions accurately.\nUse these headings:\n## Final — the complete stage deliverable, ready to use, not a list of changes.\n"
+            "every valid MUST-FIX problem raised against it, and merge the worthwhile details from the other versions and the reviewers' advice. "
+            "Credit contributions accurately.\nUse these headings:\n## Final — the complete stage deliverable, ready to use, not a list of changes.\n"
             "## Decision log — a table: Point | Adopted from | Decision | Reason. Include suggestions you rejected and why.\n"
             + QUESTION_RULE
             + (WEIGH_RULE if self.q else "")
@@ -624,13 +693,9 @@ class Run:
             for v in self.ids()
             if author(v) == n
         ]
-        parts = (
-            [f"MERGED FINAL PROPOSED BY {NAMES[a].upper()}\n" + merged]
-            + own
-            + [f"REVIEW BY {NAMES[x].upper()}\n{reviews[x]}" for x in AGENTS]
-        )
+        parts = [f"MERGED FINAL PROPOSED BY {self.name(a).upper()}\n" + merged] + own + self.reviewed(reviews)
         work = (
-            f"{NAMES[a]} merged the versions into the final above. Check it against both reviews, your own version and the criteria. "
+            f"{self.name(a)} merged the versions into the final above. Check it against the reviews, {'your own version ' if own else ''}and the criteria. "
             "Do not rewrite it.\nUse these headings:\n## Objections — numbered. Each names the exact passage or decision, why it is wrong or weaker, "
             "and the precise fix. Raise only material problems, not style. Write None if you have none.\n"
             + QUESTION_RULE
@@ -639,13 +704,13 @@ class Run:
         )
         return self.prompt(n, k, "CHECK", parts, work)
 
-    def p_recheck(self, n, k, current, history):
+    def p_recheck(self, n, k, current, history, a):
         past = []
         for i, (check, resp) in enumerate(history):
             past.append(
                 f"ROUND {i+1}: YOUR OBJECTIONS\n"
                 + (section(check, "objections") or check)
-                + f"\n\nROUND {i+1}: ANSWERS FROM {NAMES[OTHER[n]].upper()}\n"
+                + f"\n\nROUND {i+1}: ANSWERS FROM {self.name(a).upper()}\n"
                 + (section(resp, "responses to objections") or "(no table given)")
             )
         work = (
@@ -659,10 +724,11 @@ class Run:
         )
         return self.prompt(n, k, "RECHECK", ["CURRENT FINAL\n" + current] + past, work)
 
-    def p_respond(self, n, k, merged, check):
+    def p_respond(self, n, k, merged, checks):
         work = (
-            "Your colleague objected to the current final. For each objection, concede and fix it, or keep your choice and give the reason.\n"
-            "Use these headings:\n## Final — the complete revised deliverable.\n## Responses to objections — a table: Objection | Conceded or kept | Reason.\n"
+            f"{T.listed(self.name(o) for o in checks)} objected to the current final. For each objection, concede and fix it, or keep your choice and give the reason. "
+            "Where two members' objections conflict, follow the better evidence and say so.\n"
+            "Use these headings:\n## Final — the complete revised deliverable.\n## Responses to objections — a table: Member | Objection | Conceded or kept | Reason.\n"
             + QUESTION_RULE
             + (WEIGH_RULE + " Do not concede only to end the discussion." if self.q else "")
         )
@@ -670,7 +736,8 @@ class Run:
             n,
             k,
             "ANSWER OBJECTIONS",
-            ["CURRENT FINAL\n" + merged, f"OBJECTIONS FROM {NAMES[OTHER[n]].upper()}\n" + check],
+            ["CURRENT FINAL\n" + merged]
+            + [f"OBJECTIONS FROM {self.name(o).upper()}\n" + check for o, check in checks.items()],
             work,
         )
 
@@ -688,9 +755,11 @@ class Run:
         return self.prompt(n, k, "FINAL AUDIT", ["FINAL TO AUDIT\n" + final], work)
 
     def p_fix(self, n, k, final, audits):
-        parts = ["CURRENT FINAL\n" + final] + [f"AUDIT BY {NAMES[x].upper()}\n{audits[x]}" for x in AGENTS]
+        parts = ["CURRENT FINAL\n" + final] + [
+            f"AUDIT BY {self.name(x).upper()}\n{t}" for x, t in audits.items()
+        ]
         work = (
-            "Two independent audits of the final are above. Fix every remaining must-fix whose evidence holds; where you disagree, "
+            "Independent audits of the final are above. Fix every remaining must-fix whose evidence holds; where you disagree, "
             "keep the text and give the reason.\nUse these headings:\n## Final — the complete corrected deliverable.\n"
             "## Change log — what you changed for each audit point, and what you kept and why.\n"
             + QUESTION_RULE
@@ -703,8 +772,8 @@ class Run:
             n,
             k,
             "REVIEW",
-            [f"{NAMES[lead].upper()}'S DRAFT\n" + draft],
-            f"{NAMES[lead]} wrote this stage. Review it on the task and the criteria.\nUse these headings:\n"
+            [f"{self.name(lead).upper()}'S DRAFT\n" + draft],
+            f"{self.name(lead)} wrote this stage. Review it on the task and the criteria.\nUse these headings:\n"
             "## Objections — numbered, each labelled MUST-FIX or MINOR, with the precise fix. Write None if you have none.\n"
             "## Change log — specific improvements worth making, if any.\n"
             + QUESTION_RULE
@@ -712,13 +781,13 @@ class Run:
             + "\nThen end with the line VERDICT: AGREE if it can be used as it is, or VERDICT: CHANGES, before END_REVIEW.",
         )
 
-    def p_quick_final(self, n, k, draft, review):
+    def p_quick_final(self, n, k, draft, reviews):
         return self.prompt(
             n,
             k,
             "FINAL AFTER REVIEW",
-            ["YOUR DRAFT\n" + draft, f"REVIEW BY {NAMES[OTHER[n]].upper()}\n" + review],
-            "Your colleague reviewed your draft. Fix every valid MUST-FIX problem and adopt the worthwhile suggestions; where you disagree, "
+            ["YOUR DRAFT\n" + draft] + self.reviewed(reviews),
+            "Your draft was reviewed. Fix every valid MUST-FIX problem and adopt the worthwhile suggestions; where you disagree, "
             "keep your choice and give the reason.\nUse these headings:\n## Final — the complete deliverable.\n"
             "## Decision log — a table: Point | Adopted or rejected | Reason.\n"
             + QUESTION_RULE
@@ -743,67 +812,90 @@ class Run:
         seed = hashlib.sha256(f"{self.folder.name}/{k}".encode()).hexdigest()
         if len(ids) == 2:
             flip = int(seed, 16) % 2
-            return {"A": AGENTS[flip], "B": AGENTS[1 - flip]}
+            return {"A": ids[flip], "B": ids[1 - flip]}
         order = random.Random(seed).sample(ids, len(ids))
         return {chr(65 + i): v for i, v in enumerate(order)}
 
     def audit(self, k, p, a, last, rec):
-        """Quality level: both models audit the final in fresh sessions; the author fixes what they find, once."""
+        """Quality level: every member audits the final in a fresh session; the author fixes what they find, once."""
         final = final_of(last)
-        audits = {n: self.call(f"{p}.audit.{n}", n, self.p_audit(n, k, final)) for n in AGENTS}
-        fails = [n for n in AGENTS if audit_fails(audits[n])]
+        audits = {n: self.call(f"{p}.audit.{n}", n, self.p_audit(n, k, final)) for n in self.seats}
+        fails = [n for n in self.seats if audit_fails(audits[n])]
         rec.append(
             "- Final audits: "
-            + ", ".join(f"{NAMES[n]} {'asked for fixes' if n in fails else 'passed it'}" for n in AGENTS)
-            + (f"; {NAMES[a]} made one correction round." if fails else ".")
+            + ", ".join(
+                f"{self.name(n)} {'asked for fixes' if n in fails else 'passed it'}" for n in self.seats
+            )
+            + (f"; {self.name(a)} made one correction round." if fails else ".")
         )
-        for n in AGENTS:
+        for n in self.seats:
             scores = section(audits[n], "scores")
             if scores:
-                rec += ["", f"### Audit scores from {NAMES[n]}", scores]
+                rec += ["", f"### Audit scores from {self.name(n)}", scores]
         if fails:
             last = self.call(f"{p}.fix", a, self.p_fix(a, k, final, audits))
             log = section(last, "change log")
             if log:
-                rec += ["", f"### Corrections by {NAMES[a]}", log]
-        return last, [audits[n] for n in AGENTS], bool(fails)
+                rec += ["", f"### Corrections by {self.name(a)}", log]
+        return last, [audits[n] for n in self.seats], bool(fails)
+
+    def tally(self, k, reviews, letters):
+        """Count the blind rankings. A majority settles the base only if members from more than one company are in
+        it, because models from one company tend to like the same writing. Otherwise the owner decides."""
+        ids = self.ids()
+        points = {v: 0 for v in ids}
+        must = {v: 0 for v in ids}
+        tops = {}
+        for n, body in reviews.items():
+            order, fixes = ranking_of(body, list(letters))
+            tops[n] = letters[order[0]] if order else None
+            for i, x in enumerate(order):
+                points[letters[x]] += len(ids) - i
+            for x, f in fixes.items():
+                must[letters[x]] += f
+        lead = self.lead(k)
+        rank = sorted(ids, key=lambda v: (-points[v], must[v], 0 if author(v) == lead else 1, ids.index(v)))
+        firm = lambda who: {self.member[n]["provider"] for n in who}
+        fans = {v: [n for n in tops if tops[n] == v] for v in ids}
+        top = max(ids, key=lambda v: (len(fans[v]), -rank.index(v)))
+        most = fans[top]
+        majority = 2 * len(most) > len(self.seats)
+        if majority and (len(firm(most)) > 1 or len(firm(self.seats)) == 1):
+            if len(most) == len(self.seats):
+                why = f"{'both' if len(most) == 2 else 'all ' + COUNT[len(most)]} blind reviews ranked {self.vname(top)} first"
+            else:
+                why = f"{T.listed(self.name(n) for n in most)} ranked {self.vname(top)} first, a majority of the council"
+            return top, False, why, tops, points, must
+        base, second = rank[0], rank[1]
+        start = "the blind reviews disagreed"
+        if majority:
+            start = (
+                f"{T.listed(self.name(n) for n in most)} ranked {self.vname(top)} first, but {'both' if len(most) == 2 else 'they all'} come from "
+                f"{T.COMPANIES[self.member[most[0]]['provider']]} and the others disagreed"
+            )
+        if points[base] != points[second]:
+            why = f"{start} and {self.vname(base)} had the best combined ranking"
+        elif must[base] != must[second]:
+            why = f"{start}, the ranking was tied and {self.vname(base)} had fewer must-fix problems ({must[base]} against {must[second]})"
+        else:
+            why = f"{start}, ranking and must-fix problems were tied and the lead rule picked {self.vname(base)}"
+        return base, True, why, tops, points, must
 
     def full(self, k):
         st = self.stages[k]
         p = f"s{k+1}"
         ids = self.ids()
         drafts = {}
-        for a in AGENTS:
+        for a in self.drafters:
             drafts[a] = self.call(f"{p}.draft.{a}", a, self.p_draft(a, k))
         if self.q:
-            for a in AGENTS:
+            for a in self.drafters:
                 drafts[a + "2"] = self.call(f"{p}.draft2.{a}", a, self.p_draft(a, k, True))
         letters = self.letters(k)
-        back = {x: v for x, v in letters.items()}
-        reviews = {n: self.call(f"{p}.review.{n}", n, self.p_review(n, k, drafts, letters)) for n in AGENTS}
-        points = {v: 0 for v in ids}
-        must = {v: 0 for v in ids}
-        tops = {}
-        for n, body in reviews.items():
-            order, fixes = ranking_of(body, list(letters))
-            tops[n] = back[order[0]] if order else None
-            for i, x in enumerate(order):
-                points[back[x]] += len(ids) - i
-            for x, f in fixes.items():
-                must[back[x]] += f
-        lead = self.lead(k)
-        rank = sorted(ids, key=lambda v: (-points[v], must[v], 0 if author(v) == lead else 1, ids.index(v)))
-        base = rank[0]
-        second = rank[1]
-        split = not (all(tops.values()) and len(set(tops.values())) == 1)
-        if not split:
-            why = f"both blind reviews ranked {self.vname(base)} first"
-        elif points[base] != points[second]:
-            why = f"the blind reviews disagreed and {self.vname(base)} had the best combined ranking"
-        elif must[base] != must[second]:
-            why = f"the blind reviews disagreed, the ranking was tied and {self.vname(base)} had fewer must-fix problems ({must[base]} against {must[second]})"
-        else:
-            why = f"the blind reviews disagreed, ranking and must-fix problems were tied and the lead rule picked {self.vname(base)}"
+        reviews = {
+            n: self.call(f"{p}.review.{n}", n, self.p_review(n, k, drafts, letters)) for n in self.seats
+        }
+        base, split, why, tops, points, must = self.tally(k, reviews, letters)
         owner = ""
         if split and self.c["checkpoints"] != "Off":
             ans = self.checkpoint(
@@ -820,40 +912,44 @@ class Run:
             if not ans["auto"]:
                 split = False  # the owner settled the disagreement; don't ask about it again
         a = author(base)
-        o = OTHER[a]
+        others = [n for n in self.seats if n != a]
         merged = self.call(f"{p}.merge", a, self.p_merge(base, k, drafts, reviews, letters, why))
         last = merged
-        history = []
-        objection = False
-        check = ""
+        history = []  # one entry per round: the objections raised and the answer to them
+        checks = {}
+        still = others
         for r in range(1, (DEBATE_ROUNDS if self.q else 1) + 1):
-            ck = f"{p}.check" + ("" if r == 1 else str(r))
-            check = self.call(
-                ck,
-                o,
-                (
+            num = "" if r == 1 else str(r)
+            checks = {}
+            for o in still:
+                past = [(was[o], answer) for was, answer in history if o in was]
+                ask = (
                     self.p_check(o, k, last, drafts, reviews, a)
                     if r == 1
-                    else self.p_recheck(o, k, last, history)
-                ),
-            )
-            objection = verdict(check, "OBJECT") == "OBJECT" and not empty(section(check, "objections"))
-            if not objection:
+                    else self.p_recheck(o, k, last, past, a)
+                )
+                checks[o] = self.call(self.step(f"{p}.check{num}", o), o, ask)
+            against = {
+                o: x
+                for o, x in checks.items()
+                if verdict(x, "OBJECT") == "OBJECT" and not empty(section(x, "objections"))
+            }
+            still = list(against)
+            if not against:
                 break
-            last = self.call(
-                f"{p}.respond" + ("" if r == 1 else str(r)), a, self.p_respond(a, k, last, check)
-            )
-            history.append((check, last))
+            last = self.call(f"{p}.respond{num}", a, self.p_respond(a, k, last, against))
+            history.append((against, last))
+        objection = bool(still)
         rec = [
             f"## Stage {k+1}: {st['title']}" + (" (Quality)" if self.q else ""),
             f"- Base: {self.vname(base)}, because {why}.",
             "- Blind first choices: "
             + ", ".join(
-                f"{NAMES[n]} ranked {self.vname(v) if v else 'nothing'} first" for n, v in tops.items()
+                f"{self.name(n)} ranked {self.vname(v) if v else 'nothing'} first" for n, v in tops.items()
             )
             + ".",
             "- Must-fix problems raised: " + ", ".join(f"{self.vname(v)} {must[v]}" for v in ids) + ".",
-            f"- Check by {NAMES[o]}: "
+            f"- Check by {T.listed(self.name(o) for o in others)}: "
             + (
                 f"{len(history)} round(s) of objections and answers; "
                 + ("objections may remain" if objection else "then agreed")
@@ -867,57 +963,58 @@ class Run:
         log = section(merged, "decision log")
         if log:
             rec += ["", "### Decision log", log]
-        for i, (ch, resp) in enumerate(history):
+        for i, (against, resp) in enumerate(history):
+            for o, x in against.items():
+                rec += ["", f"### Objections from {self.name(o)}, round {i+1}", section(x, "objections")]
             rec += [
                 "",
-                f"### Objections from {NAMES[o]}, round {i+1}",
-                section(ch, "objections"),
-                "",
-                f"### Responses from {NAMES[a]}, round {i+1}",
+                f"### Responses from {self.name(a)}, round {i+1}",
                 section(resp, "responses to objections") or "(none given)",
             ]
         extra = []
         if self.q:
             last, extra, _ = self.audit(k, p, a, last, rec)
+        names = T.listed(self.name(o) for o in others)
         return dict(
             base=a,
             final=final_of(last),
-            questions=questions(last, check, *extra),
+            questions=questions(last, *checks.values(), *extra),
             split=split,
             objection=objection,
             record=rec,
             how=f"{self.vname(base)} was the base because {why}. "
             + (
-                f"{NAMES[o]} objected and {NAMES[a]} answered; "
+                f"{T.listed(self.name(o) for o in history[0][0])} objected and {self.name(a)} answered; "
                 if history
-                else f"{NAMES[o]} agreed with the merged final; "
+                else f"{names} agreed with the merged final; "
             )
-            + ("both models then audited the final." if self.q else "no further audit."),
+            + ("every member then audited the final." if self.q else "no further audit."),
         )
 
     def quick(self, k):
         st = self.stages[k]
         p = f"s{k+1}"
         lead = self.lead(k)
-        o = OTHER[lead]
+        others = [n for n in self.seats if n != lead]
+        names = T.listed(self.name(o) for o in others)
         draft = self.call(f"{p}.draft.{lead}", lead, self.p_draft(lead, k))
-        review = self.call(
-            f"{p}.review.{o}", o, self.p_quick_review(o, k, lead, without(draft, "self-check"))
-        )
-        agree = verdict(review, "CHANGES") == "AGREE"
+        shown = without(draft, "self-check")
+        reviews = {o: self.call(f"{p}.review.{o}", o, self.p_quick_review(o, k, lead, shown)) for o in others}
+        agree = all(verdict(x, "CHANGES") == "AGREE" for x in reviews.values())
         last = (
             draft
             if agree
-            else self.call(f"{p}.final.{lead}", lead, self.p_quick_final(lead, k, draft, review))
+            else self.call(f"{p}.final.{lead}", lead, self.p_quick_final(lead, k, draft, reviews))
         )
         rec = [
             f"## Stage {k+1}: {st['title']} (quick" + (", Quality)" if self.q else ")"),
-            f"- {NAMES[lead]} drafted and {NAMES[o]} reviewed: "
+            f"- {self.name(lead)} drafted and {names} reviewed: "
             + ("used as written." if agree else "changes requested and applied."),
         ]
-        objections = section(review, "objections")
-        if not empty(objections):
-            rec += ["", f"### Review by {NAMES[o]}", objections]
+        for o, x in reviews.items():
+            objections = section(x, "objections")
+            if not empty(objections):
+                rec += ["", f"### Review by {self.name(o)}", objections]
         log = section(last, "decision log")
         if log and not agree:
             rec += ["", "### Decision log", log]
@@ -927,13 +1024,13 @@ class Run:
         return dict(
             base=lead,
             final=final_of(last),
-            questions=questions(last, review, *extra),
+            questions=questions(last, *reviews.values(), *extra),
             split=False,
             objection=False,
             record=rec,
-            how=f"{NAMES[lead]} drafted; {NAMES[o]} "
+            how=f"{self.name(lead)} drafted; {names} "
             + ("approved it as written" if agree else "requested changes, which were applied")
-            + ("; both models then audited the final." if self.q else "."),
+            + ("; every member then audited the final." if self.q else "."),
         )
 
     def stage(self, k):
@@ -950,9 +1047,9 @@ class Run:
             if mode == "Off":
                 break
             if r["split"]:
-                reason = "Claude and Codex ranked different versions first."
+                reason = "The council did not agree on the best version."
             elif r["objection"]:
-                reason = "One model still objected after the last round; the objections were answered but may still matter to you."
+                reason = "A member still objected after the last round; the objections were answered but may still matter to you."
             elif qs:
                 reason = "They have questions for you."
             elif mode == "After every stage":
@@ -973,7 +1070,7 @@ class Run:
                     f"### Your revision request {m}",
                     ans["comment"],
                     "",
-                    f"### Changes by {NAMES[r['base']]}",
+                    f"### Changes by {self.name(r['base'])}",
                     section(body, "change log") or "(none listed)",
                 ]
                 if mode != "After every stage" and not qs:
@@ -1010,22 +1107,24 @@ class Run:
         ids = self.ids()
         text = [
             f"# Stage {k+1}: {st['title']} — choose the base version",
-            "Claude and Codex ranked different versions first in their blind reviews. The chosen version becomes the base; "
+            "The council did not settle on one version in the blind reviews. The chosen version becomes the base; "
             "the best details of the others are merged in either way.",
             f"Recommended: {self.vname(base)}, because {why}.",
             "First choices: "
             + ", ".join(
-                f"{NAMES[n]} ranked {self.vname(v) if v else 'nothing'} first" for n, v in tops.items()
+                f"{self.name(n)} ranked {self.vname(v) if v else 'nothing'} first" for n, v in tops.items()
             )
             + ".",
             "Ranking points: " + ", ".join(f"{self.vname(v)} {points[v]}" for v in ids) + ".",
             "Must-fix problems raised: " + ", ".join(f"{self.vname(v)} {must[v]}" for v in ids) + ".",
         ]
-        for n in AGENTS:
-            text += ["", f"## Review by {NAMES[n]}", reviews[n]]
+        for n in self.seats:
+            text += ["", f"## Review by {self.name(n)}", reviews[n]]
         for v in ids:
             text += ["", f"## {self.vname(v)}", without(drafts[v], "self-check")]
-        short = lambda v: NAMES[author(v)] + ((" 2" if v.endswith("2") else " 1") if self.q else "")
+        short = lambda v: self.name(author(v)) + (
+            f", version {2 if v.endswith('2') else 1}" if self.q else ""
+        )
         return dict(
             title=f"Stage {k+1} {st['title']}: choose the base version",
             summary="\n".join(text),
@@ -1114,13 +1213,13 @@ def run(folder, log=print, cancel=None, service=None, ask=None, expected=None):
         eng = Run(folder, log, cancel, ask)
         try:
             if service is None:
-                models = clients.models_for(s["settings"])
-                bins = clients.check(AGENTS, log, models)
+                members = clients.member_settings(eng.members)
+                bins = clients.check_council(members, log)
                 require(
                     not clients.managed_offline(),
                     "This managed shell has networking disabled. Open the launcher on your own computer to run the live exchange. No prompt sent.",
                 )
-                service = clients.Service(bins, cancel, models)
+                service = clients.Service(bins, cancel, members=members)
             eng.service = service
             return eng.go()
         except (Exception, KeyboardInterrupt) as ex:
@@ -1136,15 +1235,15 @@ def summary(folder):
     c = s["settings"]
     done, planned = progress(s)
     lines = [c["title"] + "   •   " + s["status"].upper(), describe(c), f"{done} requests made"]
-    for a in AGENTS:
-        rs = [r for r in s["results"] if r["name"] == a]
+    for m in T.council(c):
+        rs = [r for r in s["results"] if r["name"] == m["id"]]
         if not rs:
             continue
         outs = [r["usage"].get("output_tokens") for r in rs]
         ins = [r["usage"].get("input_tokens") for r in rs]
         models = sorted({r.get("model") or "unknown" for r in rs})
         lines.append(
-            f"{NAMES[a]}   {len(rs)} replies   •   "
+            f"{m['name']}   {len(rs)} replies   •   "
             + (
                 f"{sum(ins):,} input, {sum(outs):,} output tokens reported"
                 if None not in outs + ins

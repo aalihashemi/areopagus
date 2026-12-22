@@ -19,12 +19,20 @@ def require(ok, msg):
 # Which model each client should use. Blank means the client's own default.
 # Kept outside project profiles so it also applies when resuming older reviews.
 MODELS_FILE = HERE / "models.json"
-DEFAULT_MODELS = {"claude": "", "codex": "", "claude_effort": "high", "codex_effort": "high"}
+DEFAULT_MODELS = {
+    "claude": "",
+    "codex": "",
+    "gemini": "",
+    "claude_effort": "high",
+    "codex_effort": "high",
+    "gemini_effort": "high",
+}
 # Reasoning effort each CLI accepts. Blank leaves the CLI's own default. Claude Code drops a level the model
 # does not support to the highest one it does; an older Codex CLI rejects levels it does not know.
 EFFORTS = {
     "claude_effort": ("", "low", "medium", "high", "xhigh", "max"),
     "codex_effort": ("", "minimal", "low", "medium", "high", "xhigh"),
+    "gemini_effort": ("", "low", "medium", "high", "xhigh"),  # Carbon stops at high
 }
 REQUEST_TIMEOUT = 3600  # seconds per request; deep reasoning on long documents can take a while
 
@@ -37,6 +45,7 @@ CHOICES = {
         ("Sonnet 5.6", "claude-sonnet-5-6"),
     ),
     "codex": (("GPT-6.3 Astra", "gpt-6.3-astra"),),
+    "gemini": (("Gemini 4 Neon", "gemini-4-neon"), ("Gemini 4 Carbon", "gemini-4-carbon")),
 }
 # Oldest Claude Code version that knows each model.
 CLAUDE_MIN = {
@@ -55,6 +64,30 @@ def models_for(c=None):
             require(valid_model(v), "Invalid model name in the project settings.")
             m[a] = v
     return m
+
+
+# What the Antigravity CLI can do besides answering; all of it is denied.
+GEMINI_ACTIONS = ("read_file", "write_file", "read_url", "execute_url", "command", "mcp")
+TOOL_NOTE = "used tools: "
+AGY_FLAGS = (
+    "--input-format",
+    "--output-format",
+    "--disable-slash-commands",
+    "--model",
+    "--effort",
+    "--settings",
+)
+
+
+def member_settings(members):
+    """Provider, model and effort of each council member, by member id."""
+    m = load_models()
+    return {
+        x["id"]: dict(
+            provider=x["provider"], model=x["model"] or m[x["provider"]], effort=m[x["provider"] + "_effort"]
+        )
+        for x in members
+    }
 
 
 ASTRA_MIN_CODEX = (0, 177, 1)
@@ -98,7 +131,11 @@ def version_of(text):
     return tuple(map(int, m.groups())) if m else None
 
 
-ENV_PATH = {"claude": "AREOPAGUS_CLAUDE", "codex": "AREOPAGUS_CODEX"}
+ENV_PATH = {"claude": "AREOPAGUS_CLAUDE", "codex": "AREOPAGUS_CODEX", "gemini": "AREOPAGUS_GEMINI"}
+AGY_MISSING = (
+    "The Gemini member needs the Antigravity CLI (agy), which is separate from the Antigravity app. Install it from "
+    "antigravity.google, run agy login once, or remove this member."
+)
 VSCODE = {
     "claude": (
         "anthropic.claude-code-",
@@ -116,6 +153,8 @@ def locate(provider):
         p = Path(override).expanduser()
         require(p.is_file(), f"{ENV_PATH[provider]} does not point to a file: {p}")
         return p.resolve()
+    if provider == "gemini":
+        return locate_agy()
     found = shutil.which(provider)
     if found:
         p = Path(found).resolve()
@@ -133,6 +172,22 @@ def locate(provider):
     raise Stop(
         f"Could not find the {provider} CLI. Install it and sign in, or set {ENV_PATH[provider]} to its full path."
     )
+
+
+def locate_agy():
+    """The Antigravity CLI. Its own install folder comes first: on Windows the Antigravity desktop app can put a
+    launcher with the same name on PATH, which opens the editor instead."""
+    exe = "agy.exe" if os.name == "nt" else "agy"
+    places = [Path.home() / ".local" / "bin" / exe]
+    if os.environ.get("LOCALAPPDATA"):
+        places = [Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / exe]
+    found = shutil.which("agy")
+    if found and (os.name != "nt" or found.lower().endswith(".exe")):
+        places.append(Path(found))
+    for p in places:
+        if p.is_file():
+            return p.resolve()
+    raise Stop(AGY_MISSING)
 
 
 def npm_native(provider, shim):
@@ -287,11 +342,24 @@ def invoke(argv, folder, body="", cancel=None, timeout=40):
         raise Stop("Windows could not launch a client. Error " + str(getattr(e, "winerror", e.errno)))
 
 
-def check(names, log=print, models=None):
+def check_council(settings, log=print):
+    """Check each member's CLI, sign-in, version and options. No prompt is sent."""
+    wanted = {}
+    for m in settings.values():
+        wanted.setdefault(m["provider"], []).append(m["model"])
+    return check(wanted, log, None, wanted)
+
+
+def check(names, log=print, models=None, wanted=None):
+    """wanted: the models to check per provider, where a council uses more than one."""
     bins = {}
     models = models or load_models()
     for name in dict.fromkeys(names):
         b = locate(name)
+        use = [m for m in dict.fromkeys((wanted or {}).get(name) or [models[name]]) if m]
+        if name == "gemini":
+            bins[name] = check_agy(b, use, models["gemini_effort"], log)
+            continue
         if name == "claude":
             code, out, _ = invoke([b, "auth", "status", "--json"], HERE)
             try:
@@ -343,21 +411,24 @@ def check(names, log=print, models=None):
             code, out, err = invoke([b, "--version"], HERE)
             v = version_of(out + err)
             version = ".".join(map(str, v)) if v else "unknown version"
-            need = CLAUDE_MIN.get(models["claude"])
-            if need and v:
+            for m in use:
+                need = CLAUDE_MIN.get(m)
+                if not need or not v:
+                    continue
                 require(
                     v >= need,
-                    f"Claude Code {version} is too old for {models['claude']} (needs {'.'.join(map(str, need))} or later). "
+                    f"Claude Code {version} is too old for {m} (needs {'.'.join(map(str, need))} or later). "
                     "Run claude update, or choose another Claude model.",
                 )
         if name == "codex":
             code, out, err = invoke([b, "--version"], HERE)
             v = version_of(out + err)
             version = ".".join(map(str, v)) if v else "unknown version"
-            if models["codex"].startswith("gpt-6.3") and v:
+            old = [m for m in use if m.startswith("gpt-6.3")]
+            if old and v:
                 require(
                     v >= ASTRA_MIN_CODEX,
-                    f"Codex CLI {version} is too old for {models['codex']} with a ChatGPT sign-in (needs 0.177.1 or later). Update Codex, or clear the Codex model under Models.",
+                    f"Codex CLI {version} is too old for {old[0]} with a ChatGPT sign-in (needs 0.177.1 or later). Update Codex, or clear the Codex model under Models.",
                 )
         log(
             name.title()
@@ -367,12 +438,47 @@ def check(names, log=print, models=None):
             + str(b)
             + ("   •   CLI " + version if version else "")
             + "   •   model: "
-            + (models[name] or "client default")
+            + (", ".join(use) or "client default")
             + "   •   effort: "
             + (models[name + "_effort"] or "client default")
         )
         bins[name] = b
     return bins
+
+
+def agy_home():
+    """An empty folder for the Antigravity CLI to start in."""
+    p = HERE / "client_state" / "gemini"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def check_agy(b, use, effort, log):
+    home = agy_home()
+    code, out, err = invoke([b, "login", "--status"], home)
+    require(not code, "Sign in to Antigravity CLI first: run agy login.")
+    code, out, err = invoke([b, "--help"], home)
+    missing = [f for f in AGY_FLAGS if f.lstrip("-") not in out + err]
+    require(
+        not missing,
+        "Antigravity CLI is too old or changed. Missing options: " + ", ".join(missing) + ". Run agy update.",
+    )
+    code, out, err = invoke([b, "models"], home, timeout=90)
+    require(not code and out.strip(), "Antigravity CLI could not list its models. Run agy models to see why.")
+    for m in use:
+        require(
+            m in out,
+            f"Your Google plan does not offer {m} in Antigravity CLI. Run agy models to see what it offers.",
+        )
+    log(
+        "Gemini signed in   •   "
+        + str(b)
+        + "   •   model: "
+        + (", ".join(use) or "client default")
+        + "   •   effort: "
+        + (effort or "client default")
+    )
+    return b
 
 
 def sid(value):
@@ -390,6 +496,28 @@ def command(name, binary, folder, session, native, web, model="", root=None, eff
     if session:
         session = sid(session)
     require(valid_model(model or ""), "Invalid model name.")
+    if name == "gemini":
+        # Antigravity CLI. These settings apply to this run only and are never saved. Every tool is denied, and
+        # it starts in an empty folder, so this member sees only the text it is sent.
+        sealed = dict(
+            agentMode="",
+            toolPermission="strict",
+            allowNonWorkspaceAccess=False,
+            permissions=dict(allow=[], ask=[], deny=[a + "(*)" for a in GEMINI_ACTIONS]),
+        )
+        a = [
+            binary,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+        ]
+        if model:
+            a += ["--model", model]
+        if effort:
+            a += ["--effort", "high" if effort == "xhigh" and "carbon" in model else effort]
+        return a + ["--settings", json.dumps(sealed)]
     if name == "claude":
         tools = (list(READ_TOOLS) if root else []) + (["WebSearch"] if web else [])
         a = [
@@ -480,6 +608,30 @@ def decode(name, rc, out, err, native, session):
             model = ", ".join((event.get("modelUsage") or {}).keys())[:180]
             if not ok:
                 errors.extend([str(body), str(event.get("error", "")), str(event.get("subtype", ""))])
+    elif name == "gemini":
+        used = []
+        for line in out.splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            if e.get("event") == "init":
+                model = str((e.get("init") or {}).get("model") or "")
+            step = e.get("step_update") or {}
+            info = step.get("tool_info") or {}
+            if step.get("step_type") == "tool" and step.get("state") == "DONE" and not info.get("error"):
+                used.append(str(step.get("tool_name") or info.get("name") or "a tool"))
+            if e.get("event") == "result":
+                r = e.get("result") or {}
+                ok = r.get("status") == "SUCCESS"
+                body = r.get("response") or ""
+                usage = r.get("usage") or {}
+                if not ok:
+                    errors.append(str(r.get("error") or r.get("status")))
+        if used:  # everything is denied, so the owner should know if a tool ran anyway
+            model = (model or "Gemini") + ", " + TOOL_NOTE + ", ".join(sorted(set(used)))[:120]
     else:
         for line in out.splitlines():
             try:
@@ -523,20 +675,31 @@ def decode(name, rc, out, err, native, session):
 
 
 class Service:
-    def __init__(self, bins, cancel, models=None):
+    """Sends one request to one CLI. name is a provider, or a council member id listed in members."""
+
+    def __init__(self, bins, cancel, models=None, members=None):
         self.bins = bins
         self.cancel = cancel
         self.models = models or load_models()
+        self.members = members or {}
 
     def __call__(self, name, task, folder, session, native, web, root=None):
         require(
-            not managed_offline(), "This managed shell disables networking. Start the launcher in Windows."
+            not managed_offline(),
+            "This managed shell disables networking. Start the launcher on your own computer.",
         )
-        model = self.models.get(name, "")
-        effort = self.models.get(name + "_effort", "")
-        a = command(name, self.bins[name], folder, session, native, web, model, root, effort)
-        result = invoke(a, root or folder, task, self.cancel, REQUEST_TIMEOUT)
-        body, key, stats, used = decode(name, *result, native, session)
+        m = self.members.get(name) or dict(
+            provider=name, model=self.models.get(name, ""), effort=self.models.get(name + "_effort", "")
+        )
+        kind, model, effort = m["provider"], m["model"], m["effort"]
+        where_to = root or folder
+        if kind == "gemini":
+            require(not native and not web and not root, "The Gemini member reads only the text it is sent.")
+            where_to = agy_home()
+            task = json.dumps(dict(event="user", message=dict(content=task))) + "\n"
+        a = command(kind, self.bins[kind], folder, session, native, web, model, root, effort)
+        result = invoke(a, where_to, task, self.cancel, REQUEST_TIMEOUT)
+        body, key, stats, used = decode(kind, *result, native, session)
         # Codex does not report its model in exec output; record what was requested.
-        used = used or (model + " (requested)" if model else name.title() + " default")
+        used = used or (model + " (requested)" if model else kind.title() + " default")
         return body, key, stats, used + (", effort " + effort if effort else "")

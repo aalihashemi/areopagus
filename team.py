@@ -75,9 +75,95 @@ PEER_KEYS = dict(
     wait=0,
     budget=60,
     quality=QUALITY_LEVELS[0],
-    claude_model="",  # blank uses the Models setting
+    claude_model="",  # turn modes and older reviews; blank uses the Models setting
     codex_model="",
+    members=[],  # see council()
 )
+
+# A council has two to five members. Each one drafts and votes, or only reviews and advises. Reviews saved
+# before councils existed have no members list and keep their two original members.
+COMPANIES = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google"}
+ROLES = ("draft", "advise")
+MAX_MEMBERS = 5
+
+
+def label_words(label):
+    return re.findall(r"[A-Za-z]+", label) or ["Member"]
+
+
+def name_members(members):
+    """Give each member a name for people and a short letters-only id for file names and records."""
+    require(isinstance(members, list) and len(members) <= MAX_MEMBERS, "A council has 2 to 5 members.")
+    out, ids, names = [], set(), set()
+    for m in members:
+        require(isinstance(m, dict) and m.get("provider") in COMPANIES, "Unknown council member.")
+        model = str(m.get("model") or "").strip()
+        require(clients.valid_model(model), "Use a plain model name for each council member.")
+        known = next((n for n, v in clients.CHOICES[m["provider"]] if v == model), "")
+        base = known or model or m["provider"].title()
+        word = label_words(base)[-1].lower()[:20]
+        n = 1
+        while word + ("" if n == 1 else chr(96 + n)) in ids or (n > 1 and f"{base} {chr(64+n)}" in names):
+            n += 1
+        ident = word + ("" if n == 1 else chr(96 + n))
+        name = base
+        while name in names:
+            name = f"{base} {chr(64+n)}"
+            n += 1
+        ids.add(ident)
+        names.add(name)
+        out.append(
+            dict(
+                id=ident,
+                name=name,
+                provider=m["provider"],
+                model=model,
+                role=m.get("role") if m.get("role") in ROLES else "draft",
+                focus=str(m.get("focus") or "").strip()[:4000],
+            )
+        )
+    return out
+
+
+def council(c):
+    """The members of a review. Without a members list: Claude and Codex, both drafting."""
+    if c.get("members"):  # a focus typed for a company applies to its members that have none of their own
+        return [m | dict(focus=m["focus"] or str(c.get(m["provider"]) or "")) for m in c["members"]]
+    return [
+        dict(
+            id=a,
+            name=a.title(),
+            provider=a,
+            model=str(c.get(a + "_model") or ""),
+            role="draft",
+            focus=c.get(a, ""),
+        )
+        for a in AGENTS
+    ]
+
+
+def short_names(members):
+    """One-word names where they are unambiguous: Opus, Astra, Neon."""
+    words = [label_words(m["name"])[-1] for m in members]
+    return {m["id"]: w if words.count(w) == 1 and len(w) > 1 else m["name"] for m, w in zip(members, words)}
+
+
+def listed(names):
+    names = list(names)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def council_line(members):
+    draft, advise = ([m["name"] for m in members if m["role"] == r] for r in ROLES)
+    return (
+        listed(draft)
+        + (" draft" if len(draft) > 1 else " drafts")
+        + ("; " + listed(advise) + (" advise" if len(advise) > 1 else " advises") if advise else "")
+    )
+
+
+DEFAULT_COUNCIL = [dict(provider="claude", role="draft"), dict(provider="codex", role="draft")]
+
 
 # Roles for the turn-based modes. Peer mode leaves roles blank: both models get the same job,
 # and anything typed there becomes an extra focus for that model.
@@ -105,6 +191,7 @@ def defaults():
             seed="",
         )
         | PEER_KEYS
+        | dict(members=name_members(DEFAULT_COUNCIL))
     )
 
 
@@ -513,7 +600,7 @@ def run(folder, log=print, cancel=None, recover=False, service=None, expected=No
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["check"]:
-            clients.check(AGENTS)
+            clients.check_council(clients.member_settings(council(defaults())))
         else:
             print("Use start.cmd (Windows) or start.sh (macOS, Linux). No models called.")
     except (Exception, KeyboardInterrupt) as e:

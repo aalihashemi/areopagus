@@ -321,7 +321,11 @@ else:
         return (
             t.defaults()
             | dict(
-                brief="Design the next version", files=["résumé.md"], checkpoints="Off", quality="Standard"
+                brief="Design the next version",
+                files=["résumé.md"],
+                checkpoints="Off",
+                quality="Standard",
+                members=[],
             )
             | k
         )
@@ -567,7 +571,7 @@ else:
         self.peerrun(f, self.peerfake(ranks=dict(claude="A, B, C, D", codex="D, C, B, A")), ask=ask)
         self.assertEqual(len(cps), 1)
         self.assertEqual([o for o, _ in cps[0]["options"]], ["claude", "codex", "claude2", "codex2"])
-        self.assertIn("Use Codex 2", [caption for _, caption in cps[0]["options"]])
+        self.assertIn("Use Codex, version 2", [caption for _, caption in cps[0]["options"]])
         merge = [x for x in self.pcalls if x["kind"] == "MERGE"][0]
         self.assertEqual(merge["name"], "codex")
         self.assertIn("BASE: CODEX'S SECOND VERSION, WRITTEN BY YOU", merge["task"])
@@ -707,7 +711,15 @@ else:
             self.assertEqual(c.load_models()["claude_effort"], "high")
             c.save_models(dict(claude="opus", codex="", codex_effort="xhigh"))
             self.assertEqual(
-                c.load_models(), dict(claude="opus", codex="", claude_effort="", codex_effort="xhigh")
+                c.load_models(),
+                dict(
+                    claude="opus",
+                    codex="",
+                    gemini="",
+                    claude_effort="",
+                    codex_effort="xhigh",
+                    gemini_effort="",
+                ),
             )
             with self.assertRaises(t.Stop):
                 c.save_models(dict(claude="opus", codex="", claude_effort="extreme"))
@@ -812,6 +824,259 @@ else:
         finally:
             w.destroy()
 
+    # ---------- Councils ----------
+    FABLE = dict(provider="claude", model="claude-fable-5-2")
+    ASTRA = dict(provider="codex", model="gpt-6.3-astra")
+    OPUS = dict(provider="claude", model="claude-opus-5-6")
+    NEON = dict(provider="gemini", model="gemini-4-neon")
+
+    def councilrun(self, members, ask=None, fake=None, **k):
+        cfg = self.peerconfig(quality="Quality", members=t.name_members(members)) | k
+        P.validate(cfg)
+        f = P.newrun(self.store, cfg)
+        s = self.peerrun(f, self.peerfake(**(fake or {})), ask=ask)
+        return f, s, cfg
+
+    def test_council_with_an_adviser(self):
+        members = [self.FABLE, self.ASTRA, self.OPUS | dict(role="advise", focus="Check the units")]
+        same = "A, B, C, D"
+        f, s, cfg = self.councilrun(members, fake=dict(ranks=dict(fable=same, astra=same, opus=same)))
+        kinds = [(x["name"], x["kind"]) for x in self.pcalls]
+        self.assertEqual(
+            kinds[:7],
+            [("fable", "INDEPENDENT DRAFT"), ("astra", "INDEPENDENT DRAFT")]
+            + [("fable", "SECOND INDEPENDENT DRAFT"), ("astra", "SECOND INDEPENDENT DRAFT")]
+            + [(n, "BLIND REVIEW") for n in ("fable", "astra", "opus")],
+        )
+        self.assertEqual([k for _, k in kinds[7:]], ["MERGE", "CHECK", "CHECK"] + ["FINAL AUDIT"] * 3)
+        self.assertEqual((len(kinds), P.estimate(cfg)), (13, (13, 21)))
+        advice = self.pcalls[6]["task"]
+        for text in ("You are Opus 5.6, one of three", "You write no version", "none is yours"):
+            self.assertIn(text, advice)
+        self.assertIn("Missing from every version", advice)
+        self.assertIn("Check the units", advice)
+        self.assertNotIn("Missing from every version", self.pcalls[4]["task"])
+        self.assertNotIn("Check the units", self.pcalls[4]["task"])
+        author = kinds[7][0]
+        self.assertEqual({n for n, _ in kinds[8:10]}, {"fable", "astra", "opus"} - {author})
+        check = next(x for x in self.pcalls[8:10] if x["name"] == "opus")
+        self.assertNotIn("WRITTEN BY YOU", check["task"])
+        self.assertIn("Opus 5.6 passed it", (f / "Decisions.md").read_text("utf8"))
+        self.assertTrue((f / "07_S1_Review_Opus.md").is_file())
+        self.assertEqual(
+            {r["key"] for r in s["results"] if ".check." in r["key"]},
+            {f"s1.check.{n}" for n, _ in kinds[8:10]},
+        )
+
+    def test_council_majority_and_ties(self):
+        members = [self.FABLE, self.ASTRA, self.OPUS | dict(role="advise")]
+        asked = []
+
+        def ask(cp):
+            asked.append(cp)
+            return dict(choice=cp["recommended"], comment="")
+
+        on = dict(checkpoints=t.CHECKPOINTS[1])
+        # two companies agree: settled without asking, even if the third member disagrees
+        ranks = dict(fable="A, B, C, D", astra="B, C, D, A", opus="B, A, C, D")
+        f, s, _ = self.councilrun(members, ask, dict(ranks=ranks), **on)
+        b = P.Run(f, print, threading.Event(), None).letters(0)["B"]
+        self.assertEqual((asked, self.pcalls[7]["name"]), ([], P.author(b)))
+        self.assertIn("a majority of the council", (f / "Decisions.md").read_text("utf8"))
+        # both Claude models against the other company: the owner decides
+        ranks = dict(fable="A, B, C, D", astra="B, C, D, A", opus="A, B, C, D")
+        f, s, _ = self.councilrun(members, ask, dict(ranks=ranks), **on)
+        self.assertEqual([cp["key"] for cp in asked], ["s1.base"])
+        self.assertIn("both come from Anthropic", asked[0]["lead"])
+        self.assertEqual(len(asked[0]["options"]), 4)
+        # three different favourites: the owner decides
+        del asked[:]
+        ranks = dict(fable="A, B, C, D", astra="B, C, D, A", opus="C, A, B, D")
+        self.councilrun(members, ask, dict(ranks=ranks), **on)
+        self.assertEqual(asked[0]["key"], "s1.base")
+        self.assertEqual(self.pcalls[7]["kind"], "MERGE")
+
+    def test_council_objections_go_only_to_who_raised_them(self):
+        same = "A, B, C, D, E, F"
+        f, s, cfg = self.councilrun(
+            [self.FABLE, self.ASTRA, self.OPUS],
+            fake=dict(ranks=dict(fable=same, astra=same, opus=same), checks=["AGREE", "OBJECT", "AGREE"]),
+        )
+        self.assertEqual(P.estimate(cfg), (15, 23))
+        kinds = [x["kind"] for x in self.pcalls]
+        self.assertEqual(kinds.count("INDEPENDENT DRAFT") + kinds.count("SECOND INDEPENDENT DRAFT"), 6)
+        self.assertIn("VERSION F", self.pcalls[6]["task"])
+        i = kinds.index("CHECK")
+        self.assertEqual(kinds[i : i + 4], ["CHECK", "CHECK", "ANSWER OBJECTIONS", "RECHECK"])
+        objector = self.pcalls[i + 1]["name"]
+        self.assertEqual(self.pcalls[i + 3]["name"], objector)
+        named = next(m["name"] for m in cfg["members"] if m["id"] == objector)
+        self.assertIn(f"OBJECTIONS FROM {named.upper()}", self.pcalls[i + 2]["task"])
+        self.assertEqual(self.pcalls[i + 2]["task"].count("OBJECTIONS FROM "), 1)
+        self.assertEqual(s["status"], "complete")
+
+    def test_council_quick_stage_resume_and_rules(self):
+        members = t.name_members([self.FABLE, self.ASTRA, self.OPUS | dict(role="advise")])
+        cfg = self.peerconfig(
+            quality="Quality", members=members, stages="Check (quick): Check it", editor="codex"
+        )
+        self.assertEqual(P.estimate(cfg), (6, 8))
+        f = P.newrun(self.store, cfg)
+        with self.assertRaises(t.Stop):
+            self.peerrun(f, self.peerfake(fail_at=3))
+        self.peerrun(f, self.peerfake(review="CHANGES"))
+        self.assertEqual(
+            [(x["name"], x["kind"]) for x in self.pcalls],
+            [("opus", "REVIEW"), ("astra", "FINAL AFTER REVIEW")]
+            + [(n, "FINAL AUDIT") for n in ("fable", "astra", "opus")],
+        )
+        self.assertEqual(self.pcalls[1]["task"].count("REVIEW BY "), 2)
+        for wrong in (
+            [self.FABLE],
+            [self.FABLE, self.ASTRA | dict(role="advise")],
+            [self.FABLE] * 6,
+            [self.FABLE, dict(provider="other")],
+            [self.FABLE, dict(provider="codex", model="x; rm")],
+        ):
+            with self.assertRaises(t.Stop):
+                P.validate(cfg | dict(members=t.name_members(wrong)))
+        twins = t.name_members([self.OPUS, self.OPUS, dict(provider="claude", model="claude-opus-5-5")])
+        self.assertEqual(len({m["id"] for m in twins}), 3)
+        self.assertEqual(len({m["name"] for m in twins}), 3)
+        old = dict(cfg)  # a review saved before councils has no members list at all
+        del old["members"]
+        self.assertEqual([m["id"] for m in t.council(old)], ["claude", "codex"])
+        self.assertEqual(len(P.validate(old)), 1)
+
+    def test_gemini_member_is_sealed(self):
+        same = "A, B, C, D"
+        members = [self.FABLE, self.ASTRA, self.NEON | dict(role="advise")]
+        f, _, cfg = self.councilrun(
+            members, fake=dict(ranks=dict(fable=same, astra=same, neon=same)), folder=True, web=True
+        )
+        for x in self.pcalls:
+            self.assertEqual("root" in x["kw"], x["name"] != "neon")
+        task = next(x["task"] for x in self.pcalls if x["name"] == "neon")
+        self.assertIn("Do not read other files", task)
+        self.assertIn("No external search", task)
+        notes = " ".join(P.recipients(cfg))
+        self.assertIn("Anthropic, OpenAI and Google", notes)
+        self.assertIn("Enable Telemetry", notes)
+        self.assertNotIn("Google", " ".join(P.recipients(cfg | dict(members=[]))))
+        # the command: every tool denied, for this run only, and the prompt on standard input
+        a = c.command("gemini", "agy", self.root, None, False, False, "gemini-4-carbon", None, "xhigh")
+        sealed = json.loads(a[a.index("--settings") + 1])
+        self.assertEqual(sealed["toolPermission"], "strict")
+        self.assertEqual(sealed["permissions"]["allow"], [])
+        for action in ("read_file", "write_file", "read_url", "execute_url", "command", "mcp"):
+            self.assertIn(action + "(*)", sealed["permissions"]["deny"])
+        self.assertNotIn("--dangerously-skip-permissions", a)
+        self.assertEqual(a[a.index("--effort") + 1], "high")  # Carbon has no xhigh
+        sent = []
+
+        def reply(status="SUCCESS", steps=()):
+            lines = [dict(event="init", init=dict(model="gemini-4-neon", tools=["read_file"]))]
+            lines += [dict(event="step_update", step_update=x) for x in steps]
+            result = dict(status=status, response="Résumé", usage=dict(input_tokens=5, output_tokens=7))
+            lines.append(
+                dict(
+                    event="result",
+                    result=result | (dict(error="quota exceeded") if status == "ERROR" else {}),
+                )
+            )
+            return "\n".join(json.dumps(x) for x in lines)
+
+        def run(argv, folder, body="", cancel=None, timeout=40):
+            sent.append((folder, body))
+            return 0, out, ""
+
+        seats = c.member_settings(t.name_members(members))
+        with (
+            mock.patch.object(c, "invoke", run),
+            mock.patch.object(c, "HERE", self.root),
+            mock.patch.object(c, "managed_offline", lambda: False),
+        ):
+            svc = c.Service(dict(gemini="agy"), threading.Event(), members=seats)
+            out = reply()
+            body, key, usage, used = svc("neon", "Prüfe β\nline two", f, None, False, False)
+            self.assertEqual((body, key, usage["output_tokens"]), ("Résumé", None, 7))
+            self.assertIn("gemini-4-neon", used)
+            folder, line = sent[0]
+            self.assertEqual(list(folder.iterdir()), [])  # it starts in an empty folder
+            self.assertEqual(line.count("\n"), 1)
+            self.assertEqual(json.loads(line)["message"]["content"], "Prüfe β\nline two")
+            denied = dict(
+                step_type="tool", state="DONE", tool_info=dict(name="read_file", error=dict(type="denied"))
+            )
+            out = reply(steps=[denied])
+            self.assertNotIn(c.TOOL_NOTE, svc("neon", "x", f, None, False, False)[3])
+            out = reply(steps=[dict(step_type="tool", state="DONE", tool_name="web_search")])
+            self.assertIn("used tools: web_search", svc("neon", "x", f, None, False, False)[3])
+            out = reply("ERROR")
+            with self.assertRaisesRegex(t.Stop, "usage, credits or rate limit"):
+                svc("neon", "x", f, None, False, False)
+            with self.assertRaises(t.Stop):
+                svc("neon", "x", f, None, False, True)
+
+    def test_gemini_account_check(self):
+        answers = {
+            "login": (0, "", ""),
+            "--help": (0, " ".join(c.AGY_FLAGS), ""),
+            "models": (0, "gemini-4-neon", ""),
+        }
+        run = lambda argv, folder, body="", cancel=None, timeout=40: answers[argv[1]]
+        lines = []
+        with (
+            mock.patch.object(c, "invoke", run),
+            mock.patch.object(c, "HERE", self.root),
+            mock.patch.object(c, "locate", lambda p: "agy"),
+        ):
+            seats = c.member_settings(t.name_members([self.NEON]))
+            self.assertEqual(c.check_council(seats, lines.append), dict(gemini="agy"))
+            self.assertIn("gemini-4-neon", lines[0])
+            with self.assertRaisesRegex(t.Stop, "does not offer gemini-4-carbon"):
+                c.check_council(
+                    dict(x=dict(provider="gemini", model="gemini-4-carbon", effort="high")), print
+                )
+            answers["login"] = (1, "", "")
+            with self.assertRaisesRegex(t.Stop, "agy login"):
+                c.check_council(seats, print)
+
+    def test_council_dialog(self):
+        try:
+            import tkinter as tk, desk
+
+            w = tk.Tk()
+        except Exception:
+            self.skipTest("No display")
+        w.withdraw()
+        try:
+            cfg = t.defaults() | dict(brief="x", members=t.name_members([self.FABLE, self.ASTRA]))
+            with mock.patch.object(desk.Desk, "startup", lambda d: d.fill(cfg, self.root, None)):
+                d = desk.Desk(w)
+            d.council()
+            form = d.councilform
+            form["rows"][2][0].set("Opus 5.6")
+            form["rows"][3][0].set("Gemini 4 Neon")
+            form["preset"](False)
+            form["save"]()
+            self.assertEqual(
+                [(m["name"], m["role"]) for m in d.current()["members"]],
+                [
+                    ("Fable 5.2", "draft"),
+                    ("GPT-6.3 Astra", "draft"),
+                    ("Opus 5.6", "advise"),
+                    ("Gemini 4 Neon", "draft"),
+                ],
+            )
+            self.assertIn("Opus 5.6 advises", d.peerinfo["text"])
+            self.assertIn("4 members", d.counciltext["text"])
+            w.update_idletasks()
+            self.assertLessEqual(w.winfo_reqwidth(), 1050)
+            self.assertLessEqual(w.winfo_reqheight(), 813)
+        finally:
+            w.destroy()
+
     # ---------- Desktop app bridge ----------
     def bridge(self, fake):
         """A Bridge with synthetic replies: call(cmd, ...) returns the reply data, events collects the rest."""
@@ -912,7 +1177,9 @@ else:
         self.assertEqual((len(follow["config"]["files"]), follow["config"]["brief"]), (2, ""))
         self.assertEqual({r["status"] for r in call("runs", root=root)}, {"complete"})
         name = call("save_profile", root=root, config=cfg)
-        self.assertEqual(call("profile", root=root, name=name)["config"], cfg)
+        saved = call("profile", root=root, name=name)["config"]
+        self.assertEqual([m["name"] for m in saved["members"]], ["Claude", "Codex"])
+        self.assertEqual(saved | dict(members=[]), cfg)
         self.assertIn(name, call("open", root=root)["profiles"])
 
     def test_bridge_pause_resume_and_stop(self):
