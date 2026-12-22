@@ -1591,6 +1591,9 @@ else:
         ):
             self.assertIn(want, got)
         self.assertFalse([f for f in got if f.startswith(("Joint", "tools"))])
+        shown = scan.report(root)
+        self.assertTrue(all(f.get("tool") for f in shown["rest"] if f["file"].startswith(("Joint", "tools"))))
+        self.assertFalse(any(f.get("tool") for f in shown["latest"]))
 
     # ---------- your own kinds of work, and the setup of a round ----------
     def test_own_kinds_of_work(self):

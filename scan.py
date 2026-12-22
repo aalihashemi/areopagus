@@ -323,7 +323,7 @@ def scan(root):
 def show(f):
     """One file for the app."""
     out = dict(file=f["file"], when=iso(f["time"]), size=f["size"], tick=bool(f.get("tick")))
-    return out | {k: f[k] for k in ("chars", "why", "note", "newer") if f.get(k)}
+    return out | {k: f[k] for k in ("chars", "why", "note", "newer", "tool") if f.get(k)}
 
 
 def report(root):
