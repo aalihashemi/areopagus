@@ -27,7 +27,7 @@ It can also discuss or draft code inside a document, but it never edits your sou
 
 ## About the app
 
-Areopagus is a small desktop app (Python and Tkinter, no other dependencies), with an optional page that runs it as a Claude desktop app. It drives the official command-line tools of Claude Code, Codex and Antigravity that you already have installed and signed in. You need only the ones on your council. It never handles your credentials.
+Areopagus is a small desktop app (Python, no other dependencies). It opens in its own window, and the same page can run as a Claude desktop app. It drives the official command-line tools of Claude Code, Codex and Antigravity that you already have installed and signed in. You need only the ones on your council. It never handles your credentials.
 
 > Status: early. These CLIs change their command-line options often. Areopagus checks for every option it needs and stops before sending anything if one is missing. Please open an issue when that happens.
 
@@ -65,10 +65,10 @@ A stage marked `(quick)` is cheaper: one member drafts, the others review, and t
 
 ### The council
 
-Choose the members on the setup page of the app, or with **Council** in the window. Two buttons cover the usual choices, and you can change each member separately:
+Choose the members on the setup page. Two buttons cover the usual choices, and you can change each member separately:
 
 - **Everyone drafts.** The most variety, and the most requests.
-- **Some only advise** (**One draft per company** in the window). For example two members draft and a third ranks, advises, checks and audits. An odd number of voters means fewer ties.
+- **Some only advise.** For example two members draft and a third ranks, advises, checks and audits. An odd number of voters means fewer ties.
 
 At least two members must draft. A new project starts with Claude and Codex, both drafting.
 
@@ -110,13 +110,13 @@ Templates fill in stages and quality criteria that you can edit:
 | Proposal | Outline → Full proposal → Requirements check (quick) |
 | Product version | Current state and goals → Concepts → Specification |
 
-**Your own kind of work.** Choose **Other** in the app when none of these fits. Write the stages yourself, or describe the work and let one member propose stages and criteria; that takes one request and sends only the words you typed. **Keep these stages as a kind of work** adds them to the list for every project. In the window, choose **Custom** and then **Keep mine as…**. They are stored in `my_kinds.json` next to the engine and never leave your computer.
+**Your own kind of work.** Choose **Other** when none of these fits. Write the stages yourself, or describe the work and let one member propose stages and criteria; that takes one request and sends only the words you typed. **Keep these stages as a kind of work** adds them to the list for every project. They are stored in `my_kinds.json` next to the engine and never leave your computer.
 
 **Brainstorm** keeps every distinct idea when versions are merged, then narrows them to a shortlist with a quick test for each. Different models can still think alike, so add your own ideas to the task as well. **Content** works best when you add a few samples of your own writing to the shared files and describe the audience and voice in the task; otherwise merged text can sound generic.
 
 ### Continue a project
 
-Open a folder that already has work in it and the council picks up where it was left. Choose the folder in the app, or press **Continue** in the window. It looks through the folder on your computer, without asking a model, for:
+Open a folder that already has work in it and the council picks up where it was left. Choose the folder and press **Continue project**. It looks through the folder on your computer, without asking a model, for:
 
 - **Handovers and records**: files such as `HANDOFF.md`, `Next_steps.md`, `Status` or `Decisions.md`, and recent documents that open like a handover.
 - **The latest version of each document**: `Plan_RevD` over `Plan_RevC`, a new file over the same name in an older folder. Folders named archive, old, backup and similar are set aside, whatever their dates.
@@ -151,19 +151,20 @@ Each review keeps its own copy of its setup. Open it at any time under **Setup**
 
 ### Budget, queue and several projects
 
-**Budget** (default 60) caps the number of requests in a review. When it is reached the review stops, and Resume asks how many more to allow. While one review runs you can prepare another for the same project and press **Preview & queue**. Queued reviews of one project run one after another.
+**Budget** (default 60) caps the number of requests in a review. When it is reached the review stops, and Resume asks how many more to allow. While one review runs you can prepare another for the same project and press **Preview and start**, then **Add to the queue**. Queued reviews of one project run one after another.
 
-**Several projects at once.** The desktop app runs up to three projects side by side. Open another project and start its review; **Other projects at work** lists the rest and shows which one needs your answer. Stopping one leaves the others running. The window (`start.cmd`, `start.sh`) runs one project, so open it once per project. A review that runs in another window is recognized and never started twice. All of them share the usage limits of your plans.
+**Several projects at once.** One window runs up to three projects side by side. Open another project and start its review; **Other projects at work** lists the rest and shows which one needs your answer. Stopping one leaves the others running. You can also open more windows. A review that runs in another window is recognized and never started twice. All of them share the usage limits of your plans.
 
-**Usage limits.** When a member reaches a usage limit, or its service is overloaded, the review waits and tries again every 10 minutes, for up to 12 hours, as long as the app or window stays open. You can stop it meanwhile and resume later. A limit that waiting cannot fix, such as an empty credit balance, stops the review. If one stops, for example at a usage limit, the queue pauses and **Run queue** continues it.
+**Usage limits.** When a member reaches a usage limit, or its service is overloaded, the review waits and tries again every 10 minutes, for up to 12 hours, as long as the window stays open. You can stop it meanwhile and resume later. A limit that waiting cannot fix, such as an empty credit balance, stops the review. When a review stops, the queue of its project pauses.
 
 ## Turn modes
 
-Three older modes give Claude and Codex a fixed role each and a planned turn split: **Collaborate**, **Quick review** and **Adversarial**. They keep client sessions between turns and end with a `Recommendation.md`.
+Three older modes give Claude and Codex a fixed role each and a planned turn split: **Collaborate**, **Quick review** and **Adversarial**. They keep client sessions between turns and end with a `Recommendation.md`. They run in the classic window (`start.cmd classic` or `sh start.sh classic`).
 
 ## Requirements
 
-- Python 3.10 or later with Tkinter. The python.org installers for Windows and macOS include it. On Linux install your distribution's `python3-tk`; with Homebrew, `brew install python-tk`.
+- Edge, Chrome or another Chromium browser for a window of its own. Without one, Areopagus opens in a tab of your default browser.
+- Python 3.10 or later with Tkinter, which opens the file dialogs. The python.org installers for Windows and macOS include it. On Linux install your distribution's `python3-tk`; with Homebrew, `brew install python-tk`.
 - The CLIs of your council members, installed and signed in:
   - [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) for Claude members.
   - [Codex CLI](https://github.com/openai/codex) for OpenAI members.
@@ -180,9 +181,10 @@ There is nothing to build. Choose **Code > Download ZIP** on GitHub, unpack it a
 Windows (double-click `start.cmd`, or use a terminal):
 
 ```
-start.cmd          opens the window
-start.cmd check    checks Claude and Codex: sign-ins, versions and options; sends no prompt
-start.cmd test     runs the offline tests; no model calls
+start.cmd            opens Areopagus
+start.cmd check      checks Claude and Codex: sign-ins, versions and options; sends no prompt
+start.cmd test       runs the offline tests; no model calls
+start.cmd classic    opens the older, simpler window (Tkinter), which also has the turn modes
 ```
 
 macOS and Linux:
@@ -191,27 +193,30 @@ macOS and Linux:
 sh start.sh
 sh start.sh check
 sh start.sh test
+sh start.sh classic
 ```
+
+The page is served to your browser by `window.py`, on this computer only: it listens on 127.0.0.1 and every request needs a key that changes at each start. Closing the window stops a running review safely and **Resume** continues it. If only the browser fails, the review goes on, and starting Areopagus again returns to it.
 
 Set `PYTHON` to use a specific interpreter with `start.sh`.
 
 ### As a Claude desktop app
 
-`app/index.html` is a finished app page for Claude's **Install as app** (beta, Claude for Mac or Windows 6.28899.0 or later). It shows each step of a review on the way up the hill and asks for your vote when the agents split.
+The same page, `app/index.html`, works with Claude's **Install as app** (beta, Claude for Mac or Windows 6.28899.0 or later).
 
 1. In Claude, attach `app/index.html` and ask: *Publish this file unchanged as an artifact, with the `desktop` capability.*
 2. Open the artifact, choose **Share > Install as app**, open the app and allow full access.
 3. Enter the folder you unpacked. The app remembers it.
 
-Everyone adds their own copy because Claude allows full access only to apps you made yourself or, on Team and Enterprise plans, apps made in your organization. Read the page first if you like: it is one plain file with no third-party scripts. It starts `bridge.py`, which runs the same engine as the window, so projects and reviews are shared between the two. It runs Peer reviews; the turn modes stay in the window. Keep the app open while a review runs. Closing or updating it stops the review, and **Resume** continues it.
+Everyone adds their own copy because Claude allows full access only to apps you made yourself or, on Team and Enterprise plans, apps made in your organization. Read the page first if you like: it is one plain file with no third-party scripts. It starts `bridge.py`, which runs the same engine as the window, so projects and reviews are shared between the two. Keep the app open while a review runs. Closing or updating it stops the review, and **Resume** continues it.
 
 ### First review
 
-1. **New project** and choose a folder. Enter a name and the task.
-2. **Add files** with the source material: text, Markdown, code, CSV, JSON, LaTeX or DOCX (body and tables). Export PDFs and scans to text first.
-3. Pick a template, adjust the stages and criteria, and set checkpoints and the budget.
-4. **Preview & run** shows exactly what will be sent. **Run live** starts it.
-5. Read the results on **Reviews & results**, or open the run folder.
+1. Choose a project folder. For a project that has files already, **Continue project** suggests what the council should read.
+2. For a new task, enter a name and the task, and add files with the source material: text, Markdown, code, CSV, JSON, LaTeX or DOCX (body and tables). Export PDFs and scans to text first.
+3. Pick the kind of work, choose the council, adjust the stages and criteria, and set checkpoints and the budget.
+4. The preview shows exactly what will be sent. **Start the review** starts it.
+5. Follow it up the hill, answer when it asks, and read the result there or in the run folder.
 
 ## What you get
 
@@ -266,7 +271,10 @@ team.py       settings, templates, council members, turn modes, run records
 peer.py       Peer mode: briefing, stages, blind review, merge, checkpoints, budget
 kinds.py      your own kinds of work, and proposed stages
 scan.py       finds the latest work and handovers of an existing project
-desk.py       the window
+window.py     opens the app page in its own window
+bridge.py     messages between the page and the engine
+app/          the page, and what lets it run outside the Claude desktop app
+desk.py       the classic window
 selftest.py   offline tests with synthetic replies
 ```
 

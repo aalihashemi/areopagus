@@ -1,5 +1,5 @@
 @echo off
-rem Start Areopagus on Windows. Usage: start.cmd [check^|test]
+rem Start Areopagus on Windows. Usage: start.cmd [check^|test^|classic]
 setlocal
 cd /d "%~dp0" || exit /b 1
 set "PY="
@@ -9,6 +9,10 @@ if not defined PY (where python >nul 2>nul && (set "PY=python" & set "PYW=python
 if not defined PY goto missing
 if /I "%~1"=="check" goto check
 if /I "%~1"=="test" goto test
+if /I "%~1"=="classic" goto classic
+start "" %PYW% -I -B -X utf8 "%~dp0window.py"
+exit /b 0
+:classic
 start "" %PYW% -I -B -X utf8 "%~dp0desk.py"
 exit /b 0
 :check

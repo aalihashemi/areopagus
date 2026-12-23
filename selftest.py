@@ -2047,6 +2047,95 @@ else:
         with self.assertRaises(t.Stop):
             call("stop")
 
+    def test_a_reloaded_page_gets_the_running_reviews_back(self):
+        b, call, wait, out = self.bridge(self.peerfake())
+        self.addCleanup(b.shutdown)
+        call("parallel")
+        cfg = self.peerconfig(checkpoints="After every stage")
+        one = call(
+            "start",
+            root=str(self.root),
+            config=cfg,
+            token=call("preview", root=str(self.root), config=cfg)["token"],
+        )
+        ask = wait(lambda m: m.get("event") == "ask")
+        out.lines.clear()
+        call("parallel")  # what a page sends when it opens
+        got = {m["event"]: m for m in out.lines if m.get("event")}
+        self.assertEqual(got["ask"], ask)
+        self.assertEqual([x["folder"] for x in got["queue"]["running"]], [one["folder"]])
+
+    def test_window_serves_only_its_own_page(self):
+        import http.client, window as W
+
+        server = W.serve([0])
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.02), daemon=True).start()
+        self.addCleanup(server.shutdown)
+        here, key = f"127.0.0.1:{server.server_port}", {"X-Areopagus": server.key, "X-Page": "a"}
+
+        def ask(path, method="GET", body=None, **headers):
+            line = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+            self.addCleanup(line.close)
+            line.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+            return line.getresponse()
+
+        hello = json.dumps(dict(id=7, cmd="hello"))
+        for r in (
+            ask("/"),
+            ask("/?key=wrong"),
+            ask("/events"),
+            ask("/send", "POST", hello),
+            ask("/send", "POST", hello, X_Areopagus="wrong"),
+            ask("/send", "POST", hello, Origin="https://example.com", **key),
+            ask("/?key=" + server.key, Host="example.com"),
+        ):
+            self.assertEqual(r.status, 403)
+        r = ask("/?key=" + server.key)
+        page, rules = r.read().decode("utf8"), r.getheader("Content-Security-Policy")
+        nonce = re.search(r"script-src 'nonce-([^']+)'", rules)[1]
+        self.assertEqual(page.count(f'nonce="{nonce}"'), 2)  # the page itself and what lets it run here
+        self.assertNotIn("LOCAL_SETTINGS", page)
+        self.assertLess(page.index(server.key), page.index('<script type="module"'))
+        stream = ask("/events", **key)
+        self.assertEqual(ask("/send", "POST", hello, Origin="http://" + here, **key).status, 200)
+        while not (line := stream.readline().strip()):
+            pass
+        self.assertEqual(json.loads(line)["data"]["protocol"], 6)
+        self.assertEqual(json.loads(ask("/state", **key).read()), dict(open=True))
+        self.assertEqual(ask("/show", "POST", str(self.root), **key).status, 400)  # not a saved review
+        ask("/events", **key | {"X-Page": "b"})  # the newest page wins
+        self.assertEqual(stream.read().strip(), b"")
+
+    def test_window_ends_when_its_page_is_closed(self):
+        import window as W
+
+        now = [1000.0]
+        with mock.patch.object(W.time, "monotonic", lambda: now[0]):
+            link = W.Link()
+            first = link.join("a")
+            link.write("x")
+            self.assertEqual(first.get_nowait(), "x")
+            second = link.join("b")
+            self.assertIsNone(first.get_nowait())
+            link.leave(first)  # the old page is gone, the new one stays
+            link.goodbye("a")
+            now[0] += 1000
+            self.assertFalse(link.over(True) or link.over(False))
+            link.goodbye("b")
+            link.leave(second)
+            self.assertFalse(link.over(True))
+            link.join("c")  # a reload comes back in time
+            now[0] += W.RETURN + 1
+            self.assertFalse(link.over(False))
+            link.goodbye("c")
+            now[0] += W.RETURN + 1
+            self.assertTrue(link.over(True))  # closed for good: a running review stops safely
+            link = W.Link()
+            link.leave(link.join("d"))  # the browser failed without a goodbye
+            now[0] += W.LONELY + 1
+            self.assertEqual((link.over(True), link.over(False)), (False, True))
+
     def test_bridge_process(self):
         """The real process: ASCII-only messages, clean end when the app closes its input."""
         path = Path(__file__).resolve().parent / "bridge.py"

@@ -371,7 +371,7 @@ function doc(text, lineBreaks = false) {
 }
 
 // ---------- the local engine, spoken to as one JSON message per line ----------
-const ENGINE_DEFAULT = ""; // the folder with bridge.py; blank asks once and remembers the answer
+const ENGINE_DEFAULT = window.areopagusFolder || ""; // the folder with bridge.py, known in the window that window.py opens; blank asks once and remembers the answer
 class Engine {
   constructor(desktop, onEvent, onEnd) { this.d = desktop; this.onEvent = onEvent; this.onEnd = onEnd; this.wait = new Map(); this.n = 0; }
   async start(folder, python) {
@@ -679,7 +679,7 @@ async function continueView(auto) {
     fold("Other current files", d.rest, d.more.rest), fold("Older versions and archive", d.older, d.more.older), d.unreadable ? h("p", { class: "soft small", text: `${d.unreadable} figures, PDFs or other files are listed for the council by name.` }) : null);
   const u = d.unfinished.filter(x => x.peer && !S.waiting.includes(x.folder))[0];
   $("unfinished").hidden = !u;
-  if (u) put($("unfinished"), h("span", { class: "grow", text: `“${u.title}” was not finished.` }), h("button", { text: "Open it", onclick: guard(() => openRun(u.folder)) }));
+  if (u) put($("unfinished"), h("span", { class: "grow", text: `“${u.title}” ${S.running.some(x => x.folder === u.folder) ? "is running" : "was not finished"}.` }), h("button", { text: "Open it", onclick: guard(() => openRun(u.folder)) }));
   renderPlan(); pickSize(); show("pick");
 }
 // stages rewritten on the setup page for continuing this project are used again next time
@@ -967,7 +967,7 @@ function stateOf(r) {
   if (r.live) return ["Preparing the next request", "Keep this window open while it runs.", [stop]];
   if (S.waiting.includes(r.folder) || r.queued) return ["In the queue", ahead ? "It starts when the review before it ends." : "The queue is paused.", [ahead ? null : h("button", { class: "go", text: "Run the queue", onclick: guard(() => call("queue", { run: true })) }), h("button", { text: "Remove", onclick: guard(async () => { await call("queue", { remove: r.folder }); }) })]];
   if (r.status === "complete") return ["Complete", r.finished ? `Finished ${when(r.finished)}.` : "One agreed final.", [h("button", { class: "go", text: "Follow up", onclick: guard(() => followUp(r.folder)) })]];
-  if (!r.peer) return ["Stopped", "This review uses the older turn modes. Resume it in the desktop window.", []];
+  if (!r.peer) return ["Stopped", "This review uses the older turn modes. Resume it in the classic window: start.cmd classic, or sh start.sh classic.", []];
   if (r.status === "waiting") return ["Paused for your vote", r.reason, [again("Open the question")]];
   if (r.status === "ready") return ["Not started", "Nothing has been sent.", [again("Start")]];
   return ["Stopped", r.reason || "It was interrupted. Finished replies are saved, and nothing is asked twice.", [again("Resume")]];
@@ -1125,19 +1125,22 @@ function onEvent(m) {
 function gate(title, body, buttons) { put($("gate"), h("h1", { class: "title", text: title }), ...body, h("div", { class: "row" }, buttons)); show("gate"); }
 async function connect(state = {}) {
   if (state.goal) $("p-goal").value = state.goal;
-  const folder = store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
+  const folder = window.areopagusFolder || store.get("engine") || ENGINE_DEFAULT, python = store.get("python");
   if (!folder) return engineSettings("");
   gate("Waking the council", [h("p", { class: "soft", text: "Starting the engine on this computer." })], []);
   engine = new Engine(desktop, onEvent, why => { engine.p = null; S.asks = {}; S.running = []; gate("The engine stopped", [h("p", { text: why }), h("p", { class: "soft", text: "Finished replies are saved. A stopped review can be resumed from the list." })], h("button", { class: "go", text: "Start it again", onclick: () => connect() })); });
   try { await engine.start(folder, python); }
-  catch (e) { return engineSettings(e.message); }
+  catch (e) {
+    if (!window.areopagusFolder) return engineSettings(e.message);
+    return gate("The engine is not running", [h("p", { text: e.message }), h("p", { class: "soft", text: "Finished replies are saved. Close this window and start Areopagus again, then resume the review from the list." })], [h("button", { class: "go", text: "Try again", onclick: () => connect() })]);
+  }
   store.set("engine", folder);
   if (engine.hello.protocol >= 6) engine.most = await call("parallel"); // this page can show several projects at work
   const root = state.root || store.get("root") || engine.hello.recent[0] || "";
   if (root) try { await openProject(root); } catch (e) { toast(e.message); }
   await loadConfig(await projectConfig());
   const writing = S.config.brief.trim() && S.config.brief !== store.get("sent:" + S.root) && !(!store.get("sent:" + S.root) && S.runs.some(r => r.title === S.config.title)); // a task that was never started
-  const first = S.runs.find(r => r.folder === state.folder) || S.runs.find(r => r.status === "waiting");
+  const first = S.runs.find(r => r.folder === state.folder) || S.runs.find(r => r.status === "waiting" || S.running.some(x => x.folder === r.folder));
   if (first && (state.view === "run" || !state.view)) await openRun(first.folder);
   else if (S.root && engine.hello.protocol >= 3 && !writing) await continueView(true);
   else show("compose");
@@ -1211,6 +1214,8 @@ async function boot(state = {}) {
   $("p-folder").onchange = pickSize; $("p-goal").addEventListener("input", pickSize);
   $("f-latest").onclick = guard(() => continueView());
   $("t-models").onclick = guard(modelsDialog); $("t-accounts").onclick = guard(accounts);
+  $("t-engine").hidden = !!window.areopagusFolder;
+  if (window.areopagusFolder) addEventListener("beforeunload", e => { if (engine?.p && (S.running.length || S.busy)) e.preventDefault(); }); // closing the window stops a review
   $("t-engine").onclick = () => (engine?.sample ? toast("The installed app shows where its engine runs here.") : S.busy ? toast("Stop the running review first.") : engineSettings(""));
   $("f-go").onclick = guard(previewStart);
   $("f-add").onclick = guard(async () => { if (!S.root) throw new Error("Choose a project folder first."); const got = await call("pick", { kind: "files", start: S.root }); if (got.length) await addFiles(got); });

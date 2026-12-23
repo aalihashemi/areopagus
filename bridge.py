@@ -1,6 +1,6 @@
-"""JSON bridge for the Areopagus desktop app. The app starts this file, sends one JSON request per line on standard
-input and reads one JSON message per line from standard output. It adds no review logic: every review runs through
-the same engine as the desktop window, with the same checks, locks, records and limits. Peer mode only.
+"""JSON bridge for the app page. The Claude desktop app starts this file, sends one JSON request per line on standard
+input and reads one JSON message per line from standard output; window.py uses it for the page in a browser window. It
+adds no review logic: every review runs through the same engine as the classic window, with the same checks, locks, records and limits. Peer mode only.
 
 Request:  {"id": 1, "cmd": "hello", ...arguments}
 Reply:    {"id": 1, "ok": true, "data": ...}  or  {"id": 1, "ok": false, "error": "..."}
@@ -191,9 +191,11 @@ class Bridge:
 
     def do_pick(self, kind="folder", start=""):
         require(kind in ("folder", "files"), "Unknown dialog.")
+        own = Path(sys.executable)  # the window runs without a console; the dialog has to answer in text
+        own = own.with_name("python.exe") if own.name.lower() == "pythonw.exe" else own
         run = subprocess.run(
             [
-                sys.executable,
+                str(own),
                 "-I",
                 "-B",
                 "-X",
@@ -538,6 +540,11 @@ class Bridge:
         """Projects may run side by side. Only a page that can show several running reviews asks for this."""
         with self.state:
             self.most = MOST_AT_ONCE if on else 1
+            boxes = list(self.pending.values())
+        if self.jobs or self.queue:  # the page was reloaded while something runs
+            self.queued()
+            for box in boxes:
+                self.event("ask", **self.asking(box, box["end"]))
         return self.most
 
     def submit(self, folder):
@@ -617,8 +624,8 @@ class Bridge:
 
     def ask(self, cp, cancel):
         """Blocks the review until the owner answers, the wait ends or the review is stopped."""
-        box = dict(cp=cp, event=threading.Event(), answer=None)
         end = time.time() + cp["wait"] * 60 if cp.get("wait") else None
+        box = dict(cp=cp, event=threading.Event(), answer=None, end=end)
         folder = Path(cp["folder"])
         with self.state:
             self.pending[folder] = box
