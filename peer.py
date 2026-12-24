@@ -594,7 +594,10 @@ def split_questions(text):
             else:
                 last["text"] += " " + line.strip()
         gap = not line.strip()
-    marked = re.compile(r"\s*[(\[]recommended[)\]]\s*", re.I)
+    marked = re.compile(
+        r"\s*[(\[]recommended\b[\s;:,.]*([^)\]]*)[)\]]\s*", re.I
+    )  # with or without a reason in it
+    plain = lambda x: marked.sub(lambda m: f" ({m[1].strip()}) " if m[1].strip() else " ", x)
     clean = lambda x: re.sub(r"\s+", " ", re.sub(r"\*\*|__", "", x)).strip()
     for q in out:
         q["text"] = clean(q["text"])
@@ -605,7 +608,7 @@ def split_questions(text):
             q["text"] = q["text"][: at[0].start()].strip()
         best = [i for i, x in enumerate(q["options"]) if marked.search(x)]
         q["recommended"] = best[0] if best else None
-        q["options"] = [clean(marked.sub(" ", x)).rstrip(" ;") for x in q["options"]]
+        q["options"] = [clean(plain(x)).rstrip(" ;") for x in q["options"]]
     return [q for q in out if q["text"]]
 
 
@@ -1204,12 +1207,18 @@ class Run:
             + (WEIGH_RULE if self.q else ""),
         )
 
-    def p_revise(self, n, k, final, comment):
+    def p_revise(self, n, k, final, comment, asked=""):
+        parts = ["CURRENT AGREED RESULT\n" + final, "OWNER'S COMMENTS\n" + comment]
+        if asked:
+            parts.append(
+                "QUESTIONS THE OWNER WAS ASKED. The answers are in the owner's comments. Where the owner gave no answer, the "
+                "recommended option holds\n" + asked
+            )
         return self.prompt(
             n,
             k,
             "REVISION FOR THE OWNER",
-            ["CURRENT AGREED RESULT\n" + final, "OWNER'S COMMENTS\n" + comment],
+            parts,
             "The project owner reviewed this stage's result and asked for the changes above. Apply them. Where a comment conflicts with "
             "the criteria or the material, follow the owner and state the risk.\nUse these headings:\n"
             "## Final — the complete revised deliverable.\n## Change log — what you changed for each comment.\n"
@@ -1836,7 +1845,7 @@ class Run:
             ans = self.checkpoint(f"{p}.owner{m}", self.cp_stage(k, final, qs, r, m, reason))
             if ans["choice"] == "revise" and ans["comment"]:
                 body = self.call(
-                    f"{p}.revise{m+1}", r["base"], self.p_revise(r["base"], k, final, ans["comment"])
+                    f"{p}.revise{m+1}", r["base"], self.p_revise(r["base"], k, final, ans["comment"], qs)
                 )
                 final = final_of(body)
                 qs = questions(body)

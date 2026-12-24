@@ -1614,6 +1614,13 @@ else:
         self.assertEqual((got[1]["text"], got[1]["options"]), ("Size?", ["20 claims", "34 claims"]))
         self.assertEqual(got[2]["text"], "Which name do you like?")
         self.assertEqual(P.split_questions("None"), [])
+        why = P.split_questions(
+            "1. Which?\n   a) Drop it (recommended; it needs a test first)\n   b) Keep it (cheaper)"
+        )[0]
+        self.assertEqual(
+            (why["recommended"], why["options"]),
+            (0, ["Drop it (it needs a test first)", "Keep it (cheaper)"]),
+        )
 
     def test_growth_is_reported_to_the_owner(self):
         long = (

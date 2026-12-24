@@ -143,7 +143,7 @@ Choose when the review asks you:
 - **When they disagree or need me**: pauses when the blind votes give no majority, when an objection remained, or when they have questions for you.
 - **After every stage**: pauses after each stage.
 
-A checkpoint shows their questions, each with a recommended option, the agreed result and how it was decided. You can accept (the recommended options are used unless your comments say otherwise), revise the stage with your comments, or finish with the current result. Your comments go to every later request.
+A checkpoint shows their questions, each with a recommended option, the agreed result and how it was decided. Under each question you can add a note to the option you pick, or choose none of them and write your own answer. The members get both, and your note wins where the two differ. You can accept (the recommended options are used unless your comments say otherwise), revise the stage with your comments, or finish with the current result. Your comments go to every later request.
 
 **Auto-continue** takes the recommended option after the minutes you set, so an unattended run never waits all night. 0 waits for you. Closing the dialog pauses the review; **Resume** reopens it.
 

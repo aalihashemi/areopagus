@@ -110,6 +110,7 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
       #ballot .doc{max-height:min(46vh,460px);overflow-y:auto;background:#fffaf0;border:1px solid #d8c9a8;border-radius:8px;padding:6px 20px 18px}
       #ballot .qs{margin:16px 0;padding:0;list-style:none;display:grid;gap:14px;counter-reset:q}#ballot .qs>li{background:#fffaf0;border:1px solid #d8c9a8;border-radius:8px;padding:14px 18px;counter-increment:q}
       #ballot .qs p{font-weight:600;margin:0 0 8px;max-width:76ch}#ballot .qs p::before{content:counter(q) ". "}
+      #ballot .own{min-height:44px;field-sizing:content;resize:vertical;margin-top:6px}
       #ballot .opt{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;margin:0;padding:7px 0;cursor:pointer;min-height:40px;align-items:start}#ballot .opt input{margin-top:4px}#ballot .opt em{font-style:normal;color:#6b5a34;font-size:14px}
       #ballot input[type=text]{background:#fffdf8;border-color:#b9a87f;color:var(--paperink);margin-top:6px}#ballot .share{margin:16px 0}
       #ballot textarea{background:#fffdf8;border-color:#b9a87f}#ballot label{display:block;margin:14px 0}
@@ -1074,12 +1075,15 @@ function renderBallot() {
   if (b.dataset.key === a.folder + a.key) return; // keep what the person is writing
   b.dataset.key = a.folder + a.key; b.hidden = false;
   const note = h("textarea", { id: "b-note", rows: 3 }), qs = a.questions || [], files = a.files || [], first = a.key.startsWith("s0.");
-  const own = qs.map((q, i) => h("input", { type: "text", id: `b-own-${i}`, "aria-label": `Your own answer to question ${i + 1}`, placeholder: q.options.length ? "or write your own answer" : "your answer" }));
+  const own = qs.map((q, i) => h("textarea", { class: "own", rows: 1, id: `b-own-${i}`, "aria-label": q.options.length ? `Your note on question ${i + 1}` : `Your answer to question ${i + 1}`, placeholder: q.options.length ? "Add a note to your choice (optional)" : "Your answer" }));
+  const OWN = "None of these. My answer is what I write below.";
   const asked = h("ol", { class: "qs" }, qs.map((q, i) => h("li", {}, h("p", { text: q.text }),
-    h("div", { role: "radiogroup", "aria-label": q.text }, q.options.map((o, j) => h("label", { class: "opt" }, h("input", { type: "radio", name: `b-q${i}`, value: j, checked: j === q.recommended }), h("span", {}, o, j === q.recommended ? h("em", { text: "  recommended" }) : null)))), own[i])));
+    h("div", { role: "radiogroup", "aria-label": q.text }, [...q.options, ...(q.options.length ? [OWN] : [])].map((o, j) => h("label", { class: "opt" }, h("input", { type: "radio", name: `b-q${i}`, value: j, checked: j === q.recommended }), h("span", {}, o, j === q.recommended ? h("em", { text: "  recommended" }) : null)))), own[i])));
   const replies = () => qs.map((q, i) => { // what was chosen, and whether it differs from their recommendation
-    const j = asked.querySelector(`input[name=b-q${i}]:checked`)?.value, mine = own[i].value.trim(), pick = j === undefined ? null : Number(j);
-    return { q, text: [pick !== null && (pick !== q.recommended || !mine) ? q.options[pick] : "", mine].filter(Boolean).join(". "), other: !!mine || (pick !== null && pick !== q.recommended) };
+    const at = asked.querySelector(`input[name=b-q${i}]:checked`), j = at ? Number(at.value) : null, mine = own[i].value.trim().replace(/\n+/g, "\n   "), chosen = j === null ? undefined : q.options[j];
+    // the choice and the note both go to the members, so a note never hides which option it belongs to
+    const text = !chosen ? (mine && "Answer: " + mine) : `Answer: ${chosen}${j === q.recommended ? " (the recommended option)" : ""}` + (mine && `\n   My note on this answer, which wins where the two differ: ${mine}`);
+    return { q, text, missing: q.options.length > 0 && j === q.options.length && !mine, other: !!mine || (!!chosen && j !== q.recommended) };
   });
   const share = h("div", { class: "share" }, h("b", { text: "They ask to give every member these files in full" }), h("p", { class: "small", text: "Only ticked files are shared." }),
     files.map(f => h("label", { class: "opt" }, h("input", { type: "checkbox", value: f.file, checked: f.fits, disabled: !f.fits }), h("span", {}, f.file, h("em", { text: f.fits ? `  ${KB(f.chars)}` : `  ${KB(f.chars)}, too long to add; members with folder access can open it` })))));
@@ -1088,8 +1092,10 @@ function renderBallot() {
   const typed = () => { const v = { note: note.value, own: own.map(x => x.value), pick: qs.map((q, i) => Number(asked.querySelector(`input[name=b-q${i}]:checked`)?.value ?? -1)) }; keepDraft(a.folder, a.key, v.note.trim() || v.own.some(x => x.trim()) || v.pick.some((j, i) => j >= 0 && j !== qs[i].recommended) ? v : null); };
   for (const x of [note, asked]) { x.addEventListener("input", typed); x.addEventListener("change", typed); }
   const answer = guard(async (choice, sure) => {
-    const got = replies(), lines = got.map((x, i) => (x.text ? `${i + 1}. ${x.q.text}\n   Answer: ${x.text}` : "")).filter(Boolean);
+    const got = replies(), lines = got.map((x, i) => (x.text ? `${i + 1}. ${x.q.text}\n   ${x.text}` : "")).filter(Boolean);
     const comment = [lines.length ? "Answers to their questions:\n" + lines.join("\n") : "", note.value.trim()].filter(Boolean).join("\n\n");
+    const gap = got.findIndex(x => x.missing);
+    if (choice && gap >= 0) { own[gap].focus(); return toast(`Write your answer to question ${gap + 1}, or pick one of its options.`); }
     if (choice === "revise" && !note.value.trim() && !got.some(x => x.other)) { note.focus(); return toast("Write what should change first."); }
     if (choice === "continue" && !first && !sure && got.some(x => x.other) && a.options.some(o => o[0] === "revise"))
       return dialog("Your answers change the result", h("p", { text: "You chose something other than their recommendation. Accepting keeps this text as it is and passes your answers on to later stages." }), [h("button", { type: "button", text: "Accept as it is", onclick: () => { $("dlg").close(); answer("continue", true); } }), h("button", { type: "submit", class: "go", text: "Revise with my answers" })], () => { $("dlg").close(); answer("revise"); });
