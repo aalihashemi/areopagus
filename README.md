@@ -159,6 +159,8 @@ Each review keeps its own copy of its setup. Open it at any time under **Setup**
 
 **Several projects at once.** One window runs up to three projects side by side. Open another project and start its review; **Other projects at work** lists the rest and shows which one needs your answer. Stopping one leaves the others running. You can also open more windows. A review that runs in another window is recognized and never started twice. All of them share the usage limits of your plans.
 
+**Long documents.** A request can hold about 1 million characters. When the versions of a stage are long, each request is fitted to its member: the project files are listed for a member to open instead of included, and the client is asked for the model's large context window. If a merge is still too long, the versions with the fewest votes are left out, and the log says so. Long requests use more of your plan.
+
 **Usage limits.** When a member reaches a usage limit, or its service is overloaded, the review waits and tries again every 10 minutes, for up to 12 hours, as long as the window stays open. You can stop it meanwhile and resume later. A limit that waiting cannot fix, such as an empty credit balance, stops the review. When a review stops, the queue of its project pauses.
 
 ## Turn modes

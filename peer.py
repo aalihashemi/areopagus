@@ -22,8 +22,7 @@ END = "END_REVIEW"
 REVISIONS = 3  # owner revision rounds allowed per stage
 GROWTH = 1.25  # how much a final may grow in the debate before the owner is told
 DEBATE_ROUNDS = 3  # rounds of objections and answers at the Quality level
-PROMPT_LIMIT = 650_000  # characters per request
-REPLY_LIMIT = 250_000
+REPLY_LIMIT = 500_000
 PASTE_LIMIT = (
     300_000  # characters of project text in every request; members open longer selections themselves
 )
@@ -772,6 +771,7 @@ class Run:
         self.cancel = cancel
         self.redo = redo or threading.Event()
         self.brief = ""
+        self.folds = {}  # mark in a request -> what can be shortened there
         self.waiting = {}  # request -> when it first met a usage limit
         self.textonly = set()  # members that go on without opening files, by the owner's choice
         self.ask = ask
@@ -875,13 +875,18 @@ class Run:
             )
         template = prompt
         guide, count = self.guidance()
-        prompt = template.replace(GUIDANCE_HERE, guide)
-        require(
-            len(prompt) < PROMPT_LIMIT, "Context too large for one request. Select fewer or shorter files."
-        )
+        prompt, cut = self.fit(name, template.replace(GUIDANCE_HERE, guide))
         self.log(
             f"Request {used+1}   {self.name(name)}   •   {label(key,self.stages)}   •   {len(prompt):,} characters"
         )
+        if "files" in cut:
+            self.log(
+                f"This request is long, so the project files are {'listed for ' + self.name(name) + ' to open' if self.access(name)[0] else 'left out for ' + self.name(name)}"
+            )
+        if "version" in cut:
+            self.log(
+                "The versions with the fewest votes are left out of this request, because it is too long"
+            )
         self.s["attempts"].append(dict(name=name, key=key, started=T.stamp(), prompt_sha256=T.digest(prompt)))
         self.s.update(status="running", current=key)
         self.s.pop("reason", None)
@@ -1017,6 +1022,64 @@ class Run:
         )
         return " ".join(parts)
 
+    # Long requests are fitted to the member just before they are sent: the text of the project files goes first, because
+    # members can open those files, then the versions that the votes put last.
+    def fold(self, kind, full, short):
+        mark = f"\0{kind} {len(self.folds)}\0"
+        self.folds[mark] = (kind, full, short)
+        return mark
+
+    def listed(self, text, name):
+        """The materials without the text of the files: the project map, and the names of the files to open."""
+        parts = re.split(r"^DOCUMENT  (.+)\n", text, flags=re.M)
+        head, out, keep = [parts[0].strip()], [], []
+        can = self.access(name)[0]
+        for rel, body in zip(parts[1::2], parts[2::2]):
+            if not (self.root / rel).is_file():  # a line of a file that only looks like a heading
+                return "MATERIALS\n" + text
+            if can and rel.lower().endswith(".docx"):  # members cannot open these themselves
+                keep.append(f"DOCUMENT  {rel}\n{body.strip()}")
+            else:
+                out.append(f"- {rel}  |  about {len(body) // 1000 + 1} thousand characters")
+        if out:
+            head.append(
+                (
+                    "PROJECT FILES TO OPEN YOURSELF. This request is long, so the files the owner chose are listed here instead of "
+                    "included. Open each one that your judgment depends on, in full and in parts if needed. Never judge them by their names.\n"
+                    if can
+                    else "PROJECT FILES YOU DO NOT GET. This request is long, so these files are left out. Other members open them; you cannot, so "
+                    "do not try. Say where your view depends on one of them.\n"
+                )
+                + "\n".join(out)
+            )
+        return "MATERIALS\n" + "\n\n".join(x for x in head + keep if x)
+
+    def fit(self, name, text):
+        """The request as this member gets it, within what its model holds, and what was left out."""
+        easy, most = clients.room(self.member[name]["provider"], self.member[name]["model"])
+        marks = {m: self.folds[m] for m in re.findall(r"\0\w+ \d+\0", text) if m in self.folds}
+
+        def fill(folded):
+            return re.sub(
+                r"\0\w+ \d+\0",
+                lambda m: marks[m[0]][2 if m[0] in folded else 1] if m[0] in marks else m[0],
+                text,
+            )
+
+        folded = []
+        for kind, limit in (("files", easy), ("version", most)):
+            for m, x in marks.items():
+                if x[0] == kind and len(x[2]) < len(x[1]) and len(fill(folded)) >= limit:
+                    folded.append(m)
+        out = fill(folded)
+        require(
+            len(out) < most,
+            f"This request is too long for {self.name(name)}: {len(out) // 1000:,} thousand characters, and {most // 1000:,} thousand fit. The "
+            "versions of this stage are too long together. Everything so far is saved. Start the next round with fewer drafting "
+            "members or one draft each, or set a length for the result.",
+        )
+        return out, {marks[m][0] for m in folded}
+
     def prompt(self, name, k, kind, parts, work):
         c = self.c
         m = self.member[name]
@@ -1079,7 +1142,7 @@ class Run:
                 text,
                 count=1,
             )
-        context.append("MATERIALS\n" + (text or "(brief only)"))
+        context.append(self.fold("files", "MATERIALS\n" + (text or "(brief only)"), self.listed(text, name)))
         return "\n\n".join(
             ["\n".join(head)]
             + context
@@ -1145,7 +1208,7 @@ class Run:
     def reviewed(self, reviews, note=""):
         return [f"REVIEW BY {self.name(n).upper()}{note}\n{body}" for n, body in reviews.items()]
 
-    def p_merge(self, base, k, drafts, reviews, letters, why):
+    def p_merge(self, base, k, drafts, reviews, letters, why, points={}):
         a = author(base)
         key = (
             " (In the reviews, "
@@ -1153,11 +1216,16 @@ class Run:
             + ".)"
         )
         parts = [f"BASE: {self.vname(base).upper()}, WRITTEN BY YOU\n" + drafts[base]]
-        parts += [
-            self.vname(v).upper() + (", WRITTEN BY YOU" if author(v) == a else "") + "\n" + drafts[v]
-            for v in self.ids()
+        left = "\n(Left out, because this request is long. The reviews say what is worth taking from it.)"
+        heads = {
+            v: self.vname(v).upper() + (", WRITTEN BY YOU" if author(v) == a else "") for v in self.ids()
+        }
+        rest = {  # the fewest points first, so those are left out first if the request is too long
+            v: self.fold("version", heads[v] + "\n" + drafts[v], heads[v] + left)
+            for v in sorted(self.ids(), key=lambda v: points.get(v, 0))
             if v != base
-        ]
+        }
+        parts += [rest[v] for v in self.ids() if v != base]
         parts += self.reviewed(reviews, key)
         work = (
             f"{self.vname(base)} was chosen as the base because {why}. Produce the agreed final for this stage. Start from the base, fix "
@@ -1173,7 +1241,11 @@ class Run:
 
     def p_check(self, n, k, merged, drafts, reviews, a):
         own = [
-            self.vname(v).upper() + ", WRITTEN BY YOU\n" + without(drafts[v], "self-check")
+            self.fold(
+                "version",
+                self.vname(v).upper() + ", WRITTEN BY YOU\n" + without(drafts[v], "self-check"),
+                self.vname(v).upper() + ", WRITTEN BY YOU\n(Left out, because this request is long.)",
+            )
             for v in self.ids()
             if author(v) == n
         ]
@@ -1766,7 +1838,7 @@ class Run:
                 split = False  # the owner settled the disagreement; don't ask about it again
         a = author(base)
         others = [n for n in self.seats if n != a]
-        merged = self.call(f"{p}.merge", a, self.p_merge(base, k, drafts, reviews, letters, why))
+        merged = self.call(f"{p}.merge", a, self.p_merge(base, k, drafts, reviews, letters, why, points))
         last = merged
         history = []  # one entry per round: the objections raised and the answer to them
         checks = {}

@@ -223,6 +223,23 @@ def from_vscode(provider):
     return max(options)[1] if options else None
 
 
+LONG = 400_000  # characters; from here a request asks for the model's large context window
+# Characters one request may hold: what fits with ease, and the most that is sent. A character is about a third of a
+# token in dense text. Codex refuses input above 1,048,576 characters, and Antigravity shortens it near 512,000 tokens.
+ROOM = dict(claude=(1_100_000, 1_800_000), codex=(650_000, 1_000_000), gemini=(1_100_000, 1_400_000))
+SMALL_ROOM = (650_000, 650_000)  # models with a window of about 200,000 tokens
+SMALL_MODELS = re.compile(r"claude-(?:3|haiku-4|sonnet-4|opus-4-(?:[0-6]\b|\d{8}))|gpt-(?:4|5(?!\.6))")
+
+
+def room(provider, model=""):
+    return SMALL_ROOM if SMALL_MODELS.match(model or "") else ROOM[provider]
+
+
+def large(provider, model, task):
+    """Whether this request needs the large window that the model has and its client does not use by default."""
+    return len(task) > LONG and room(provider, model) != SMALL_ROOM
+
+
 def env_for_clients():
     # The CLIs keep their own sign-in and settings. This tool only turns off colour codes in their output.
     env = os.environ.copy()
@@ -327,7 +344,7 @@ def managed_offline():
     return os.getenv("CODEX_SANDBOX_NETWORK_DISABLED", "").lower() in ("1", "true", "yes")
 
 
-def invoke(argv, folder, body="", cancel=None, timeout=40):
+def invoke(argv, folder, body="", cancel=None, timeout=40, extra=None):
     try:
         with subprocess.Popen(
             [str(a) for a in argv],
@@ -335,7 +352,7 @@ def invoke(argv, folder, body="", cancel=None, timeout=40):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=env_for_clients(),
+            env=env_for_clients() | (extra or {}),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ) as proc:
             start = time.monotonic()
@@ -559,8 +576,10 @@ def codex_sandbox():
     return got.group(1) if got and got.group(1) in SANDBOXES else SANDBOXES[0]
 
 
-def command(name, binary, folder, session, native, web, model="", root=None, effort="", sandbox=""):
-    """root: a project folder both clients may read (read-only). None keeps them sealed to the prompt."""
+def command(
+    name, binary, folder, session, native, web, model="", root=None, effort="", sandbox="", big=False
+):
+    """big: use the model's large context window. root: a project folder both clients may read (read-only). None keeps them sealed to the prompt."""
     if session:
         session = sid(session)
     require(valid_model(model or ""), "Invalid model name.")
@@ -648,6 +667,8 @@ def command(name, binary, folder, session, native, web, model="", root=None, eff
             ("log_dir", state.as_posix()),
         ):
             a += ["-c", key + "=" + json.dumps(value)]
+        if big:  # by default Codex shortens the conversation at about 245,000 tokens
+            a += ["-c", "model_context_window=872000"]
         if sandbox:
             a += ["-c", "windows.sandbox=" + json.dumps(sandbox)]
         if not native:
@@ -789,14 +810,22 @@ class Service:
         )
         kind, model, effort = m["provider"], m["model"], effort or m["effort"]
         codes = []
+        big = large(kind, model, task)
         where_to = root or folder
         if kind == "gemini":
             require(not native and not web and not root, "The Gemini member reads only the text it is sent.")
             where_to = agy_home()
             parts, codes = agy_parts(task)
             task = "".join(json.dumps(dict(event="user", message=dict(content=x))) + "\n" for x in parts)
-        a = command(kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox)
-        result = invoke(a, where_to, task, self.cancel, REQUEST_TIMEOUT)
+        a = command(
+            kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox, big
+        )
+        extra = {}
+        if (
+            big and kind == "claude"
+        ):  # by default Claude Code shortens the conversation at about 367,000 tokens
+            extra = dict(CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000", CLAUDE_CODE_MAX_OUTPUT_TOKENS="128000")
+        result = invoke(a, where_to, task, self.cancel, REQUEST_TIMEOUT, extra)
         body, key, stats, used = decode(kind, *result, native, session, codes)
         # Codex does not report its model in exec output; record what was requested.
         used = used or (model + " (requested)" if model else kind.title() + " default")

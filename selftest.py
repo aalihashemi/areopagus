@@ -1013,7 +1013,7 @@ else:
             )
             return "\n".join(json.dumps(x) for x in lines)
 
-        def run(argv, folder, body="", cancel=None, timeout=40):
+        def run(argv, folder, body="", cancel=None, timeout=40, extra=None):
             sent.append((folder, body))
             return 0, out, ""
 
@@ -1046,7 +1046,7 @@ else:
                 svc("neon", "x", f, None, False, True)
 
     @staticmethod
-    def agy(argv, folder, body="", cancel=None, timeout=40, limit=191_985, lose=None):
+    def agy(argv, folder, body="", cancel=None, timeout=40, extra=None, limit=191_985, lose=None):
         """Behaves like the Antigravity CLI: one turn per line, and a message that is too long loses its end."""
         out = [dict(event="init", init=dict(model="gemini-4-neon"))]
         for i, line in enumerate(body.splitlines()):
@@ -2055,6 +2055,84 @@ else:
         self.assertEqual(call("run", folder=folder)["done"], 6)  # finished replies are kept
         with self.assertRaises(t.Stop):
             call("stop")
+
+    def test_long_requests_are_fitted_to_each_member(self):
+        (self.root / "Notes.md").write_text("NOTES " + "n" * 200_000, "utf8")
+        council = [
+            dict(id="claude", name="Claude", provider="claude", model="", role="draft", focus=""),
+            dict(id="codex", name="Codex", provider="codex", model="", role="draft", focus=""),
+            dict(id="gemini", name="Gemini", provider="gemini", model="", role="advise", focus=""),
+        ]
+        fake = self.peerfake(ranks=dict(claude="A, B, C, D", codex="A, B, C, D", gemini="A, B, C, D"))
+        long, wordy = dict(claude=90_000, codex=190_000), [1]
+
+        def writes(name, task, *a, **k):
+            body, *rest = fake(name, task, *a, **k)
+            if "DRAFT" in self.pcalls[-1]["kind"]:
+                body = body.replace("## Assumptions", "z" * long[name] + "\n## Assumptions", 1)
+            if self.pcalls[-1]["kind"] == "BLIND REVIEW":
+                body = body.replace("fine", "fine " * wordy[0], 1)
+            return (body, *rest)
+
+        def run():
+            cfg = self.peerconfig(
+                members=council, quality="Quality", files=["Notes.md"], folder=True, briefing=False
+            )
+            folder = P.newrun(self.store, cfg)
+            s = self.peerrun(folder, writes)
+            self.assertEqual((s["status"], s.get("reason")), ("complete", None))
+            return {(x["name"], x["kind"]): x["task"] for x in self.pcalls}
+
+        got = run()
+        for who, whole in (("claude", True), ("codex", False), ("gemini", True)):
+            task = got[who, "BLIND REVIEW"]
+            self.assertEqual("NOTES nnn" in task, whole)
+            self.assertEqual("PROJECT FILES TO OPEN YOURSELF" in task, not whole)
+            self.assertEqual(task.count("z" * 1000 + "\n"), 4)  # every version is there in full
+            self.assertNotIn("\0", task)
+        self.assertIn("- Notes.md  |  about 201 thousand characters", got["codex", "BLIND REVIEW"])
+        wordy[0] = 40_000  # with the reviews, more than one request can hold: the last ranked versions go
+        with mock.patch.dict(P.clients.ROOM, codex=(800_000, 1_000_000), claude=(800_000, 1_000_000)):
+            run()
+        merge = [x["task"] for x in self.pcalls if x["kind"] == "MERGE"][-1]
+        self.assertIn("Left out, because this request is long", merge)
+        self.assertTrue(700_000 < len(merge) < 1_000_000, len(merge))
+        wordy[0] = 1
+        with mock.patch.dict(P.clients.ROOM, gemini=(500_000, 500_000)):
+            with self.assertRaisesRegex(t.Stop, "too long for Gemini: 56[0-9] thousand characters, and 500"):
+                run()
+
+    def test_long_requests_ask_for_the_large_window(self):
+        c = P.clients
+        seen = []
+
+        def run(argv, folder, body="", cancel=None, timeout=40, extra=None):
+            seen.append((argv, extra))
+            raise t.Stop("enough")
+
+        svc = c.Service(dict(claude="claude", codex="codex"), threading.Event(), dict(claude="", codex=""))
+        with mock.patch.object(c, "invoke", run), mock.patch.object(c, "managed_offline", lambda: False):
+            for name, chars in (("claude", 1000), ("claude", 900_000), ("codex", 1000), ("codex", 900_000)):
+                with self.assertRaises(t.Stop):
+                    svc(name, "x" * chars, self.root, None, False, False)
+        self.assertEqual([bool(e) for _, e in seen], [False, True, False, False])
+        self.assertEqual(seen[1][1]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000")
+        self.assertEqual(["model_context_window=872000" in a for a, _ in seen], [False, False, False, True])
+        for model, small in (
+            ("claude-opus-4-6", True),
+            ("claude-sonnet-4-5", True),
+            ("claude-opus-4-8", False),
+            ("claude-fable-5-2", False),
+            ("claude-opus-5-6", False),
+        ):
+            self.assertEqual(c.room("claude", model) == c.SMALL_ROOM, small, model)
+        for model, small in (
+            ("gpt-5.5", True),
+            ("gpt-5.6-sol", False),
+            ("gpt-6.3-astra", False),
+            ("", False),
+        ):
+            self.assertEqual(c.room("codex", model) == c.SMALL_ROOM, small, model)
 
     def test_drawn_pages_become_files(self):
         import bridge
