@@ -8,7 +8,7 @@ Event:    {"event": "line" | "ask" | "closed" | "started" | "done" | "queue", ..
 
 The review stops safely when the app closes: finished replies are kept and Resume continues from there."""
 
-import sys, json, re, subprocess, threading, time
+import os, sys, json, re, subprocess, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,10 +18,19 @@ import peer as P
 import scan, kinds
 from team import clients, Stop, require
 
-PROTOCOL = 7
+PROTOCOL = 8
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
+
+
+def show(path):
+    """Opens a file with the program this computer uses for it, which is the browser for a web page."""
+    if os.name == "nt":
+        os.startfile(str(path))
+    else:
+        program = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([program, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def is_profile(p):
@@ -67,6 +76,7 @@ class Bridge:
         self.jobs = (
             {}
         )  # project folder -> dict(folder, cancel, redo, thread); one review at a time in each project
+        self.searched = set()  # replies already searched for web pages
         self.most = 1  # an app page that can show several running projects raises this, see do_parallel
         self.queue = []
         self.pending = {}  # review folder -> dict(cp, event, answer)
@@ -836,6 +846,7 @@ class Bridge:
             },
             votes=self.votes(eng),
             said=P.said(folder, s),
+            pages=self.pages(folder, s),
             drafts=P.drafts(folder),
         )
 
@@ -890,6 +901,27 @@ class Bridge:
         p = (folder / name).resolve(strict=True)
         require(p.parent == folder and p.stat().st_size < READ_LIMIT, "Open this file from its folder.")
         return p.read_text("utf8")
+
+    def pages(self, folder, s):
+        """The web pages in this review's replies, newest first. Replies of older versions are searched once."""
+        for r in s["results"]:
+            if (folder, r["file"]) not in self.searched and (folder / r["file"]).is_file():
+                self.searched.add((folder, r["file"]))
+                P.keep_pages(folder, r["file"])
+        return [{k: x[k] for k in ("file", "title")} for x in reversed(P.page_files(folder))]
+
+    def do_page(self, folder, file="", code=""):
+        """Opens a kept page in the browser: by its name, or by the code shown in the app."""
+        folder = self.folder(folder)
+        self.pages(folder, P.readrun(folder)[0])
+        same = P.same_page(code) if code else ""
+        x = next(
+            (x for x in P.page_files(folder) if (x["same"] == same if same else x["file"] == file)), None
+        )
+        require(x, "This page was not found among the review's replies.")
+        path = folder / P.PAGES / x["file"]
+        show(path)
+        return dict(file=x["file"], path=str(path))
 
     # ---------- life cycle ----------
     def shutdown(self):

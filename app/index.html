@@ -137,6 +137,8 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
       #setup dt{color:var(--soft);font-size:15px;padding:13px 0;border-top:1px solid var(--line)}#setup dd{margin:0;padding:12px 0;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
       #setup ul,#setup ol{margin:0;padding-left:1.2em;display:grid;gap:7px;white-space:normal}#setup ul.seats{list-style:none;padding:0}#setup ul.seats i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:9px}
       #setup .long{max-height:300px;overflow-y:auto}@media(max-width:620px){#setup{grid-template-columns:minmax(0,1fr)}#setup dt{padding-bottom:0}#setup dd{border-top:0;padding-top:4px}}
+      .pagecard{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:14px 18px;margin:.9em 0}.pagecard b{flex:1 1 240px;overflow-wrap:anywhere}.pagecard details,.pagecard>span{flex:1 0 100%}.pagecard summary{cursor:pointer;font-size:14px;min-height:28px}.pagecard pre{max-height:50vh}
+      #ballot .pagecard{background:#fffaf0;border-color:#d8c9a8}#pages{max-width:860px}
       #notes{display:grid;gap:26px;max-width:860px}#notes h3{font-size:18px;line-height:1.3;overflow-wrap:anywhere}#notes article{display:grid;gap:6px}#notes article:target,#notes article.here{outline:2px solid var(--gold);outline-offset:10px;border-radius:4px}
       #notes .chose{color:var(--gold)}#notes .said{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:4px 0 0}#notes .said.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:9;overflow:hidden}
       #notes article .row{margin-left:-11px}#notes article .row button{font-size:14px}#notes details{border-top:1px solid var(--line);padding-top:12px}#notes details+details{margin-top:-10px}#notes summary{cursor:pointer;min-height:32px}#notes details>div{display:grid;gap:26px;padding:16px 0 8px}
@@ -330,7 +332,8 @@ function blocks(lines, depth = 0) {
     if ((m = l.match(/^\s*(```|~~~)/))) {
       const body = []; i++;
       while (i < lines.length && !lines[i].trim().startsWith(m[1])) body.push(lines[i++]);
-      i++; out.push(h("pre", { tabindex: 0 }, h("code", { text: body.join("\n") }))); continue;
+      i++; const code = body.join("\n");
+      out.push(isPage(code) ? pageCard(code) : h("pre", { tabindex: 0 }, h("code", { text: code }))); continue;
     }
     if ((m = l.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/))) { out.push(h("h" + Math.min(m[1].length, 4), {}, inline(m[2]))); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push(h("hr")); i++; continue; }
@@ -368,6 +371,25 @@ function blocks(lines, depth = 0) {
     out.push(h("p", {}, body.flatMap((x, j) => (j ? [breaks ? h("br") : " ", ...inline(x)] : inline(x)))));
   }
   return out;
+}
+// ---------- web pages that the members drew ----------
+const isPage = code => /^\s*(<!doctype html|<html)\b/i.test(code) && /<\/html>\s*$/i.test(code);
+const pageTitle = code => new DOMParser().parseFromString(code, "text/html").title.trim() || "A page they made"; // parsed only for its title, nothing runs
+const pagesIn = text => [...String(text || "").matchAll(/^ {0,3}(```|~~~)[^\n]*\n([\s\S]*?)^ {0,3}\1/gm)].map(m => m[2]).filter((x, i, all) => isPage(x) && all.indexOf(x) === i);
+const openPage = what => guard(async () => { // the engine keeps the page as a file and opens it in the browser
+  if (engine.sample) return toast("Pages open once the app runs on your computer.");
+  if (engine.hello.protocol >= 8) { const d = await call("page", { folder: S.run.folder, ...what }); return toast(`Opened in your browser. Saved as ${d.file}`); }
+  if (!what.code) return;
+  const a = h("a", { href: URL.createObjectURL(new Blob([what.code], { type: "text/html" })), download: (pageTitle(what.code).replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60) || "Page") + ".html" }); // an older engine cannot open it, so it is downloaded
+  a.click(); toast("Saved to your downloads. Open it from there. After you close and reopen Areopagus, it opens directly.");
+});
+function pageCard(code) {
+  return h("div", { class: "pagecard" }, h("b", { text: pageTitle(code) }), h("button", { type: "button", class: "go", text: "Open the page", onclick: openPage({ code }) }),
+    h("details", {}, h("summary", { text: "Show its code" }), h("pre", { tabindex: 0 }, h("code", { text: code }))));
+}
+function pagesSheet(r) {
+  return h("div", { id: "pages" }, h("p", { class: "soft", text: "Pages the members drew, newest first. They open in your browser and cannot load or send anything." }),
+    r.pages.map(p => h("div", { class: "pagecard" }, h("b", { text: p.title }), h("button", { class: "go", text: "Open the page", onclick: openPage({ file: p.file }) }), h("button", { text: "Show in folder", onclick: guard(() => desktop.shell.showItemInFolder([r.folder, "Pages", p.file].join(engine.sep))) }), h("span", { class: "soft small", text: "Pages" + engine.sep + p.file }))));
 }
 function doc(text, lineBreaks = false) {
   breaks = lineBreaks;
@@ -449,7 +471,7 @@ const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
 const SAMPLE = {
   running: [{ folder: "sample-1", root: ROOT, project: "Sample project", title: "Library roof garden proposal", asks: true }, { folder: "sample-9", root: "/reading", project: "Reading club app", title: "System architecture", asks: false }],
   hello: {
-    protocol: 7, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
+    protocol: 8, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
     checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
     choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]], gemini: [["Gemini 4 Neon", "gemini-4-neon"], ["Gemini 4 Carbon", "gemini-4-carbon"]] },
     efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"], gemini_effort: ["", "low", "medium", "high", "xhigh"] },
@@ -1103,7 +1125,7 @@ function renderBallot() {
     await call("answer", { ...(engine.hello.protocol >= 6 ? { folder: a.folder } : {}), key: a.key, choice, comment: choice ? comment : "", ...(files.length ? { files: [...share.querySelectorAll("input:checked")].map(x => x.value) } : {}) });
   });
   const text = a.summary.replace(/^# .*\n/, "").replace(qs.length ? /^## Questions for you[^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/m : /^$(?!)/, "");
-  put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), qs.length ? asked : null, files.length ? share : null, doc(text, true),
+  put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), pagesIn(a.summary).map(code => h("div", { class: "pagecard" }, h("b", { text: pageTitle(code) }), h("button", { type: "button", class: "go", text: "Open the page", onclick: openPage({ code }) }))), qs.length ? asked : null, files.length ? share : null, doc(text, true),
     h("label", {}, h("b", { text: qs.length ? "Anything else they should know or change (optional)" : "Your comments (needed only for a revision)" }), note),
     h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
     engine.hello.protocol >= 7 ? h("p", { class: "small", style: "margin-top:12px", text: "What you write here is kept until you answer. Afterwards you find it under “Your notes”." }) : null,
@@ -1144,7 +1166,7 @@ let sheetTurn = 0;
 async function renderSheet() {
   const r = S.run, mine = ++sheetTurn;
   const files = r.files.filter(f => DOCS[f] || !r.files.includes("All_Stages.md")).filter(f => DOCS[f] || !(r.files.includes("Final.md") && r.stages.length === 1));
-  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ...(r.peer ? [["notes", `Your notes (${sayings(r).length})`]] : []), ["replies", `Replies (${r.replies.length})`], ["setup", "Setup"], ["log", "Activity"]];
+  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ...(r.peer ? [["notes", `Your notes (${sayings(r).length})`]] : []), ...(r.pages?.length ? [["pages", `Pages (${r.pages.length})`]] : []), ["replies", `Replies (${r.replies.length})`], ["setup", "Setup"], ["log", "Activity"]];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = files.length && !r.live ? files[0] : r.live && !engine.sample ? "log" : "replies";
   put($("tabs"), ...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
   const box = $("sheet"), reader = async (name, back) => {
@@ -1155,6 +1177,7 @@ async function renderSheet() {
   };
   try {
     if (S.tab === "replies" && S.reply) return await reader(S.reply, "All replies");
+    if (S.tab === "pages") { const key = r.folder + "#pages" + r.pages.length; if (box.dataset.name !== key) { box.dataset.name = key; put(box, pagesSheet(r)); } return; }
     if (S.tab === "notes") return S.reply ? await reader(S.reply, "Your notes") : await notesSheet(r, box, mine);
     if (S.tab === "setup") return await setupSheet(r, box, mine);
     if (S.tab !== "replies" && S.tab !== "log") return await reader(S.tab);

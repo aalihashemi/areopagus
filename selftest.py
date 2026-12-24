@@ -1757,7 +1757,7 @@ else:
         root = str(self.root)
         with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
             hello = call("hello")
-            self.assertEqual((hello["protocol"], hello["kinds"]), (7, {}))
+            self.assertEqual((hello["protocol"], hello["kinds"]), (8, {}))
             self.assertEqual(hello["continuing"], t.CONTINUE)
             cfg = self.peerconfig(checkpoints="After every stage", quality="Standard", files=["résumé.md"])
             begin = lambda c: call(
@@ -2056,6 +2056,54 @@ else:
         with self.assertRaises(t.Stop):
             call("stop")
 
+    def test_drawn_pages_become_files(self):
+        import bridge
+
+        page = (
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Three looks &amp; more: été</title></head>\n'
+            "<body><script>\nconst a = `x`;\n\tdocument.body.append(a)\n</script></body>\n</html>"
+        )
+        fake = self.peerfake()
+
+        def draws(name, task, *a, **k):
+            body, *rest = fake(name, task, *a, **k)
+            if name == "claude":
+                body = body.replace(
+                    "END_REVIEW", f"\n```html\n{page}\n```\n\n```html\n<p>Only a part</p>\n```\nEND_REVIEW"
+                )
+            return (body, *rest)
+
+        b, call, wait, out = self.bridge(draws)
+        self.addCleanup(b.shutdown)
+        root, cfg = str(self.root), self.peerconfig()
+        folder = Path(
+            call("start", root=root, config=cfg, token=call("preview", root=root, config=cfg)["token"])[
+                "folder"
+            ]
+        )
+        wait(lambda m: m.get("event") == "done")
+        kept = call("run", folder=str(folder))["pages"]
+        self.assertEqual(
+            [x["title"] for x in kept], ["Three looks & more: été"]
+        )  # in several replies, kept once
+        path = folder / "Pages" / kept[0]["file"]
+        self.assertRegex(path.name, r"^\d\d_Three_looks_more_ete\.html$")
+        text = path.read_text("utf8")
+        self.assertIn("default-src 'none'", text)
+        self.assertEqual(text.replace(P.SEALED, "").strip(), page)
+        opened = []
+        with mock.patch.object(bridge, "show", opened.append):
+            call("page", folder=str(folder), code=page.replace("\t", "    "))  # as the app shows it
+            call("page", folder=str(folder), file=path.name)
+            for bad in (dict(code=page + "x"), dict(file="../status.json"), {}):
+                with self.assertRaises(t.Stop):
+                    call("page", folder=str(folder), **bad)
+        self.assertEqual(opened, [path, path])
+        path.unlink()  # a review of an earlier version has no such files yet
+        b.searched.clear()
+        self.assertEqual(call("run", folder=str(folder))["pages"], kept)
+        self.assertTrue(P.seal("<html><body></body></html>").startswith("<html><head><meta"))
+
     def test_everything_the_owner_said_is_kept_and_shown(self):
         b, call, wait, out = self.bridge(self.peerfake())
         self.addCleanup(b.shutdown)
@@ -2157,7 +2205,7 @@ else:
         self.assertEqual(ask("/send", "POST", hello, Origin="http://" + here, **key).status, 200)
         while not (line := stream.readline().strip()):
             pass
-        self.assertEqual(json.loads(line)["data"]["protocol"], 7)
+        self.assertEqual(json.loads(line)["data"]["protocol"], 8)
         self.assertEqual(json.loads(ask("/state", **key).read()), dict(open=True))
         self.assertEqual(ask("/show", "POST", str(self.root), **key).status, 400)  # not a saved review
         ask("/events", **key | {"X-Page": "b"})  # the newest page wins

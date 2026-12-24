@@ -44,6 +44,8 @@ Every later request carries the brief and your answers, and the checks and audit
 
 **Guide them** is open for the whole review. A comment goes with the next request and every one after it. **Send and restart the current step** applies it right away. If a stage's result was already written, it is revised with your comment.
 
+**Pages.** When something has to be seen, such as screens, layouts or a diagram, a member draws it as a web page. The app saves it in the `Pages` folder of the review and shows **Open the page** next to the question about it. The page opens in your browser and cannot load or send anything.
+
 **Your notes** lists everything you told the council, newest first: your answers to its questions, the versions you picked and your comments, with the request that first used each comment. It also shows the notes from other reviews of the project. The same list is kept as `Your_Notes.md` in the results folder, and a follow-up or **Continue project** can give it to the next council. Text you have typed but not sent is kept too, so you can close the window or answer later.
 
 ## How a stage works (Peer mode)
@@ -233,6 +235,7 @@ Each review is saved under `Team_Reviews/<run>` in the project folder:
 | `Decisions.md` | Votes, must-fix counts, decision logs, objections and your answers |
 | `Open_Questions.md` | Questions left for you, and the options that were used |
 | `NN_*.md` | Every reply, numbered in order |
+| `Pages/` | Web pages the members drew, such as screens, layouts and diagrams |
 | `Your_Notes.md` | Everything you told the council: answers, choices and comments |
 | `Owner_guidance.json` | Your comments during the review, as the engine reads them |
 | `Materials.md`, `Added_materials.md`, `status.json` | The input snapshot and run state, with hashes that detect edits |

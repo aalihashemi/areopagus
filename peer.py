@@ -10,7 +10,7 @@ before the owner has answered. The owner can also send guidance at any time; eve
 """
 
 from __future__ import annotations
-import re, json, hashlib, threading, datetime, uuid, random, time
+import re, html, json, hashlib, threading, unicodedata, datetime, uuid, random, time
 from pathlib import Path
 import team as T
 import clients
@@ -67,6 +67,12 @@ RULES = (
     "Give conclusions and concise reasons, not hidden reasoning. Do not mention your own name or model "
     "inside the deliverable. Where the owner has not answered a question, proceed with the recommended "
     "option and say so."
+)
+PAGE_RULE = (
+    "When the owner has to judge screens, layouts, colors, a chart or a diagram, draw it as one complete, self-contained HTML page "
+    "in a ```html block, with a clear <title>. It may use inline CSS, SVG and JavaScript and can load nothing from the internet. The "
+    "app saves it as a file and shows the owner a button that opens it, so refer to the page by its title and give no steps for "
+    "saving or opening it. Include a page at most once in a reply, and only where a picture says more than words."
 )
 CONTINUE_RULE = (
     "This project is already under way. The materials open with a map of the project folder, followed by handovers, the "
@@ -341,6 +347,7 @@ def allow_more(folder, n):
 NOTES = "Owner_guidance.json"
 SAID = "Your_Notes.md"
 DRAFTS = "Unsent_notes.json"
+PAGES = "Pages"
 
 
 def owner_notes(folder):
@@ -363,6 +370,73 @@ def add_note(folder, text):
     T.save(folder / NOTES, notes)
     keep_said(folder, s)
     return notes
+
+
+PAGE = re.compile(
+    r"^[ ]{0,3}(`{3,}|~{3,})[^\n]*\n\s*((?:<!doctype html|<html)\b(?:(?!^[ ]{0,3}\1).)*?</html>)\s*\n[ ]{0,3}\1[ ]*$",
+    re.I | re.M | re.S,
+)
+# A page written by a model may draw and calculate, and nothing else: it cannot load or send anything.
+SEALED = (
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src "
+    "'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'\">"
+)
+
+
+def seal(page):
+    m = re.search(r"<head\b[^>]*>", page, re.I)
+    if m:
+        return page[: m.end()] + SEALED + page[m.end() :]
+    m = re.search(r"<html\b[^>]*>", page, re.I)
+    at = m.end() if m else re.match(r"(?:<!doctype[^>]*>)?", page, re.I).end()
+    return page[:at] + "<head>" + SEALED + "</head>" + page[at:]
+
+
+def same_page(text):
+    """Pages are compared without spaces, because showing a text can change them."""
+    return T.digest(re.sub(r"\s+", "", text.replace("<head>" + SEALED + "</head>", "").replace(SEALED, "")))
+
+
+def page_title(page):
+    m = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
+    return re.sub(r"\s+", " ", html.unescape(m.group(1))).strip()[:120] if m else ""
+
+
+def page_files(folder):
+    """The pages kept for this review, in the order they were written."""
+    out = []
+    for p in sorted((folder / PAGES).glob("*.html")):
+        text = p.read_text("utf8")
+        out.append(
+            dict(file=p.name, title=page_title(text) or p.stem.replace("_", " "), same=same_page(text))
+        )
+    return out
+
+
+def keep_pages(folder, reply):
+    """Save every complete web page inside a saved reply as a file of its own. The same page is kept once."""
+    text = (folder / reply).read_text("utf8")
+    if "</html>" not in text.lower():
+        return []
+    have, new = {x["same"] for x in page_files(folder)}, []
+    for m in PAGE.finditer(text):
+        page = m.group(2)
+        if same_page(page) in have:
+            continue
+        have.add(same_page(page))
+        words = re.findall(
+            r"[A-Za-z0-9]+",
+            unicodedata.normalize("NFKD", page_title(page)).encode("ascii", "ignore").decode(),
+        )
+        name = f"{reply.split('_')[0]}_{'_'.join(words)[:60].strip('_') or 'Page'}"
+        n, file = 1, name + ".html"
+        while (folder / PAGES / file).exists():
+            n += 1
+            file = f"{name}_{n}.html"
+        (folder / PAGES).mkdir(exist_ok=True)
+        T.write(folder / PAGES / file, seal(page) + "\n")
+        new.append(file)
+    return new
 
 
 def said(folder, s):
@@ -854,6 +928,8 @@ class Run:
             )
         fn = f"{used+1:02}_{filename(key)}_{name.title()}.md"
         T.write(self.folder / fn, body + "\n")
+        for page in keep_pages(self.folder, fn):
+            self.log(f"Page saved   •   {PAGES}/{page}")
         r = dict(
             key=key,
             name=name,
@@ -974,7 +1050,7 @@ class Run:
                 f"Stage {k+1} of {len(self.stages)}: {st['title']}",
                 "This stage must deliver: " + st["task"],
             ]
-        head += [self.scope(name), RULES]
+        head += [self.scope(name), RULES] + ([PAGE_RULE] if k >= 0 else [])
         if self.c.get("continuing"):
             head.append(CONTINUE_RULE)
         context = [GUIDANCE_HERE]
@@ -1716,7 +1792,7 @@ class Run:
                 break
             last = self.call(f"{p}.respond{num}", a, self.p_respond(a, k, last, against))
             history.append((against, last))
-        grew = (len(final_of(merged)), len(final_of(last)))
+        grew = tuple(len(PAGE.sub("", final_of(x))) for x in (merged, last))  # drawings do not count
         objection = bool(still)
         rec = [
             f"## Stage {k+1}: {st['title']}" + (" (Quality)" if self.q else ""),
