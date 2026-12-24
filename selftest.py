@@ -1750,7 +1750,7 @@ else:
         root = str(self.root)
         with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
             hello = call("hello")
-            self.assertEqual((hello["protocol"], hello["kinds"]), (6, {}))
+            self.assertEqual((hello["protocol"], hello["kinds"]), (7, {}))
             self.assertEqual(hello["continuing"], t.CONTINUE)
             cfg = self.peerconfig(checkpoints="After every stage", quality="Standard", files=["résumé.md"])
             begin = lambda c: call(
@@ -2009,7 +2009,9 @@ else:
         with self.assertRaises(t.Stop):
             call("run", folder=root)
         follow = call("followup", folder=folder)
-        self.assertEqual((len(follow["config"]["files"]), follow["config"]["brief"]), (2, ""))
+        self.assertEqual(
+            (len(follow["config"]["files"]), follow["config"]["brief"]), (3, "")
+        )  # sources, final and notes
         self.assertEqual({r["status"] for r in call("runs", root=root)}, {"complete"})
         name = call("save_profile", root=root, config=cfg)
         saved = call("profile", root=root, name=name)["config"]
@@ -2046,6 +2048,53 @@ else:
         self.assertEqual(call("run", folder=folder)["done"], 6)  # finished replies are kept
         with self.assertRaises(t.Stop):
             call("stop")
+
+    def test_everything_the_owner_said_is_kept_and_shown(self):
+        b, call, wait, out = self.bridge(self.peerfake())
+        self.addCleanup(b.shutdown)
+        root, cfg = str(self.root), self.peerconfig(
+            checkpoints="After every stage", stages="Plan: Plan it\nText: Write it"
+        )
+        folder = call("start", root=root, config=cfg, token=call("preview", root=root, config=cfg)["token"])[
+            "folder"
+        ]
+        ask = wait(lambda m: m.get("event") == "ask")
+        typed = dict(note="Half a thou", own=[], pick=[])
+        call("draft", folder=folder, key=ask["key"], value=typed)
+        call("draft", folder=folder, key="guide", value=dict(note="Later"))
+        self.assertEqual(
+            call("run", folder=folder)["drafts"], {ask["key"]: typed, "guide": dict(note="Later")}
+        )
+        call("note", folder=folder, text="At most 20 claims")
+        call("note", folder=folder, text="At most 20 claims", restart=True)  # sent twice, kept once
+        call("answer", key=ask["key"], choice=ask["recommended"], comment="It is\nclearer")
+        wait(lambda m: m.get("event") == "ask" and m["key"] != ask["key"])
+        info = call("run", folder=folder)
+        self.assertEqual(info["drafts"], {})
+        answer, note = info["said"]  # both within a second here, so their order is the one they are listed in
+        self.assertEqual(note["id"], "note1")
+        self.assertEqual(
+            (note["kind"], note["text"], note["where"][:5]), ("comment", "At most 20 claims", "Stage")
+        )
+        self.assertGreater(note["used"], 1)
+        self.assertEqual(
+            (answer["title"], answer["text"], answer["auto"]), (ask["title"], "It is\nclearer", False)
+        )
+        self.assertEqual(answer["chose"], dict(ask["options"])[ask["recommended"]])
+        self.assertIn("your review", call("file", folder=folder, name=answer["question"]).splitlines()[0])
+        kept = call("file", folder=folder, name="Your_Notes.md")
+        for x in ("At most 20 claims", "It is\nclearer", "You chose: " + answer["chose"]):
+            self.assertEqual(kept.count(x), 1)
+        self.assertEqual([x["folder"] for x in call("notes", root=root)], [folder])
+        with self.assertRaises(t.Stop):
+            call("draft", folder=folder, key="../x", value=typed)
+        # a review of an earlier version has no titles in its answers; they are read from its files
+        path = Path(folder) / "status.json"
+        s = t.load(path)
+        for v in s["owner"].values():
+            del v["title"], v["chose"]
+        old = P.said(Path(folder), s)[0]
+        self.assertEqual((old["title"], old["chose"]), ("Stage 1: Plan — your review", answer["chose"]))
 
     def test_a_reloaded_page_gets_the_running_reviews_back(self):
         b, call, wait, out = self.bridge(self.peerfake())
@@ -2101,7 +2150,7 @@ else:
         self.assertEqual(ask("/send", "POST", hello, Origin="http://" + here, **key).status, 200)
         while not (line := stream.readline().strip()):
             pass
-        self.assertEqual(json.loads(line)["data"]["protocol"], 6)
+        self.assertEqual(json.loads(line)["data"]["protocol"], 7)
         self.assertEqual(json.loads(ask("/state", **key).read()), dict(open=True))
         self.assertEqual(ask("/show", "POST", str(self.root), **key).status, 400)  # not a saved review
         ask("/events", **key | {"X-Page": "b"})  # the newest page wins

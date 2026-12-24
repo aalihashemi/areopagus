@@ -17,7 +17,13 @@
     })().catch(e => end(e.name === "TypeError" ? "The engine does not answer." : e.message));
     return {
       stdout: { on: on("out.") }, stderr: { on: on("err.") }, on: on(""),
-      stdin: { write: line => { if (/"cmd":"(start|resume)"/.test(line) && window.Notification?.permission === "default") Notification.requestPermission(); const sent = last.then(() => post("/send", line)); last = sent.catch(() => {}); return sent; } },
+      stdin: { write: line => {
+        if (/"cmd":"(start|resume)"/.test(line) && window.Notification?.permission === "default") Notification.requestPermission();
+        const now = /"cmd":"draft"/.test(line) && line.length < 30000; // unsent text does not wait for its turn, so it still leaves while the window closes
+        const send = () => post("/send", line, now ? { keepalive: true } : {}), sent = now ? send() : last.then(send);
+        if (now) return sent;
+        last = sent.catch(() => {}); return sent;
+      } },
       kill: async () => { open = false; stop.abort(); },
     };
   }

@@ -10,7 +10,7 @@ before the owner has answered. The owner can also send guidance at any time; eve
 """
 
 from __future__ import annotations
-import re, hashlib, threading, datetime, uuid, random, time
+import re, json, hashlib, threading, datetime, uuid, random, time
 from pathlib import Path
 import team as T
 import clients
@@ -339,6 +339,8 @@ def allow_more(folder, n):
 
 
 NOTES = "Owner_guidance.json"
+SAID = "Your_Notes.md"
+DRAFTS = "Unsent_notes.json"
 
 
 def owner_notes(folder):
@@ -354,10 +356,102 @@ def add_note(folder, text):
     s = T.load(folder / "status.json")
     require(is_peer(s) and s["status"] != "complete", "This review is complete. Use Follow up instead.")
     notes = owner_notes(folder)
+    if notes and notes[-1]["text"] == text:  # sent again, for example to restart the step with it
+        return notes
     require(len(notes) < 100, "This review already has 100 comments.")
     notes.append(dict(at=T.stamp(), text=text))
     T.save(folder / NOTES, notes)
+    keep_said(folder, s)
     return notes
+
+
+def said(folder, s):
+    """Everything the owner told the council, oldest first: answers to its questions and comments in between."""
+    stages = parse_stages(s["settings"]["stages"])
+
+    def where(key):
+        k = int(re.match(r"s(\d+)", key).group(1)) - 1
+        return "Briefing" if k < 0 or k >= len(stages) else f"Stage {k+1}: {stages[k]['title']}"
+
+    def lines(name):
+        p = folder / name
+        return p.read_text("utf8").splitlines() if p.is_file() else []
+
+    out = []
+    for key, v in s["owner"].items():
+        question = filename(key) + "_Question.md"
+        head = next((x[2:].strip() for x in lines(question)[:1] if x.startswith("# ")), "")
+        chose = next((x.strip() for x in lines(filename(key) + "_Answer.md")[1:] if x.strip()), v["choice"])
+        out.append(
+            dict(
+                kind="answer",
+                id=key,
+                at=v.get("at") or "",
+                where=where(key),
+                title=v.get("title") or head or "A question of the council",
+                chose=v.get("chose") or chose.removesuffix(" (automatic, no answer in time)"),
+                auto=bool(v["auto"]),
+                text=v["comment"],
+                question=question if (folder / question).is_file() else "",
+            )
+        )
+    time_of = lambda x: datetime.datetime.fromisoformat(x)
+    for j, x in enumerate(owner_notes(folder)):
+        before = [a["key"] for a in s["attempts"] if time_of(a["started"]) <= time_of(x["at"])]
+        used = next((i + 1 for i, r in enumerate(s["results"]) if r.get("notes", 0) > j), None)
+        out.append(
+            dict(
+                kind="comment",
+                id=f"note{j+1}",
+                at=x["at"],
+                where=where(before[-1]) if before else "",
+                text=x["text"],
+            )
+            | dict(used=used)
+        )
+    return sorted(out, key=lambda x: time_of(x["at"]).timestamp() if x["at"] else 0)
+
+
+def keep_said(folder, s):
+    """The same as a readable file in the results folder, for the owner and for later reviews of the project."""
+    parts = []
+    for x in said(folder, s):
+        if x["kind"] == "answer" and x["auto"] and not x["text"]:
+            continue
+        when = x["at"][:16].replace("T", " ")
+        head = x["title"] if x["kind"] == "answer" else "Comment to the council"
+        parts.append(
+            f"## {head}\n\n"
+            + ", ".join(p for p in (when, x["where"]) if p)
+            + (f"\n\nYou chose: {x['chose']}" if x["kind"] == "answer" else "")
+            + (f"\n\n{x['text']}" if x["text"] else "")
+        )
+    if parts:
+        T.write(folder / SAID, f"# Your notes: {s['settings']['title']}\n\n" + "\n\n".join(parts) + "\n")
+
+
+def drafts(folder):
+    """What the owner typed and has not sent yet, by question, so closing the window loses nothing."""
+    p = folder / DRAFTS
+    try:
+        return T.load(p) if p.is_file() else {}
+    except ValueError:
+        return {}
+
+
+def keep_draft(folder, key, value):
+    require(re.fullmatch(r"[a-z0-9_.-]{1,60}", str(key)), "Unknown question.")
+    require(len(json.dumps(value)) <= 100_000, "This draft is too long to keep.")
+    now = drafts(folder)
+    if now.get(key) == (value or None):
+        return
+    now.pop(key, None)
+    if value:
+        now[key] = value
+    if now:
+        T.save(folder / DRAFTS, now)
+    else:
+        (folder / DRAFTS).unlink(missing_ok=True)
 
 
 class Either:
@@ -799,6 +893,8 @@ class Run:
             comment=str(answer.get("comment") or "").strip()[:20000],
             auto=bool(answer.get("auto")),
             at=T.stamp(),
+            title=cp["title"],
+            chose=dict(cp["options"])[answer["choice"]],
         )
         if cp.get("files"):
             offered = [f["file"] for f in cp["files"]]
@@ -815,6 +911,7 @@ class Run:
             + ("\n\n" + answer["comment"] if answer["comment"] else "")
             + "\n",
         )
+        keep_said(self.folder, self.s)
         self.log("Answer recorded   •   " + caption + ("   •   automatic" if answer["auto"] else ""))
         return answer
 

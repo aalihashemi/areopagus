@@ -148,7 +148,14 @@ def council(root):
             )
             if s["status"] == "complete":
                 have = lambda n: (f.parent / n).is_file()
-                names = ("Handover.md", "Final.md", "Open_Questions.md", "Decisions.md", "Recommendation.md")
+                names = (
+                    "Handover.md",
+                    "Final.md",
+                    "Open_Questions.md",
+                    P.SAID,
+                    "Decisions.md",
+                    "Recommendation.md",
+                )
                 row["files"] = [f"Team_Reviews/{f.parent.name}/{n}" for n in names if have(n)]
                 done.append(row)
             else:
@@ -277,6 +284,7 @@ def scan(root):
                     "Final.md": "Result of",
                     "Recommendation.md": "Result of",
                     "Open_Questions.md": "Open questions from",
+                    P.SAID: "Your notes in",
                 }.get(name, "Decisions in")
                 + " “"
                 + r["title"]

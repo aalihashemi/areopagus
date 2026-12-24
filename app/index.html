@@ -96,12 +96,12 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
 
       <style>
       #guide{background:var(--rise);padding:14px clamp(16px,3vw,32px) 16px;display:grid;gap:10px}#guide[hidden]{display:none}#guide textarea{min-height:0}
-      #g-list{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:14px;color:var(--soft)}#g-list b{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+      #g-last{font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}#g-last span{flex:1 1 300px;overflow-wrap:anywhere}
       </style>
       <div id="guide" hidden>
         <label><b>Guide them</b><textarea id="g-text" rows="2" placeholder="Say what to change, stop or focus on. Every request from now on carries it, and it wins over their earlier decisions."></textarea></label>
         <div class="row"><button id="g-send">Send</button><button id="g-now">Send and restart the current step</button></div>
-        <ul id="g-list"></ul>
+        <div id="g-last"></div>
       </div>
 
       <style>
@@ -136,6 +136,9 @@ label b,.cap{display:block;font-weight:600;font-size:15px;margin-bottom:5px}
       #setup dt{color:var(--soft);font-size:15px;padding:13px 0;border-top:1px solid var(--line)}#setup dd{margin:0;padding:12px 0;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
       #setup ul,#setup ol{margin:0;padding-left:1.2em;display:grid;gap:7px;white-space:normal}#setup ul.seats{list-style:none;padding:0}#setup ul.seats i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:9px}
       #setup .long{max-height:300px;overflow-y:auto}@media(max-width:620px){#setup{grid-template-columns:minmax(0,1fr)}#setup dt{padding-bottom:0}#setup dd{border-top:0;padding-top:4px}}
+      #notes{display:grid;gap:26px;max-width:860px}#notes h3{font-size:18px;line-height:1.3;overflow-wrap:anywhere}#notes article{display:grid;gap:6px}#notes article:target,#notes article.here{outline:2px solid var(--gold);outline-offset:10px;border-radius:4px}
+      #notes .chose{color:var(--gold)}#notes .said{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:4px 0 0}#notes .said.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:9;overflow:hidden}
+      #notes article .row{margin-left:-11px}#notes article .row button{font-size:14px}#notes details{border-top:1px solid var(--line);padding-top:12px}#notes details+details{margin-top:-10px}#notes summary{cursor:pointer;min-height:32px}#notes details>div{display:grid;gap:26px;padding:16px 0 8px}
       #log{white-space:pre-wrap;font-size:15px;color:var(--soft);line-height:1.7;overflow-wrap:anywhere}
       </style>
       <div id="tabs" role="tablist" aria-label="Documents of this review"></div>
@@ -445,7 +448,7 @@ const T1 = "2026-12-21T09:10:00", ROOT = "Sample project";
 const SAMPLE = {
   running: [{ folder: "sample-1", root: ROOT, project: "Sample project", title: "Library roof garden proposal", asks: true }, { folder: "sample-9", root: "/reading", project: "Reading club app", title: "System architecture", asks: false }],
   hello: {
-    protocol: 6, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
+    protocol: 7, recent: [], kinds: {}, continuing: { stages: "", criteria: "" }, max_members: 5, models: { claude: "claude-opus-5-6", codex: "gpt-6.3-astra", gemini: "gemini-4-neon", claude_effort: "xhigh", codex_effort: "xhigh", gemini_effort: "high" },
     checkpoints: ["Off", "When they disagree or need me", "After every stage"], levels: ["Quality", "Standard"],
     choices: { claude: [["Opus 5.6", "claude-opus-5-6"], ["Fable 5.2", "claude-fable-5-2"]], codex: [["GPT-6.3 Astra", "gpt-6.3-astra"]], gemini: [["Gemini 4 Neon", "gemini-4-neon"], ["Gemini 4 Carbon", "gemini-4-carbon"]] },
     efforts: { claude_effort: ["", "low", "medium", "high", "xhigh", "max"], codex_effort: ["", "minimal", "low", "medium", "high", "xhigh"], gemini_effort: ["", "low", "medium", "high", "xhigh"] },
@@ -946,7 +949,7 @@ function drawHill() {
       const inRow = Math.min(cols, pebs.length - row * cols), px = x + (j - row * cols - (inRow - 1) / 2) * (2 * R + 4), py = base - R - 5 - row * (2 * R + 5);
       const col = b.name === "you" ? "var(--gold)" : hue[b.name] || "#8fa1ba", done = !!b.reply;
       const what = b.name === "you" ? "Your vote" : b.name ? seat(S.run, b.name).name : "Next";
-      const open = done && b.reply.file ? () => { S.tab = "replies"; S.reply = b.reply.file; renderSheet(); $("tabs").scrollIntoView({ block: "start" }); } : null;
+      const open = done && b.name === "you" ? () => seeNotes(b.key) : done && b.reply.file ? () => { S.tab = "replies"; S.reply = b.reply.file; renderSheet(); $("tabs").scrollIntoView({ block: "start" }); } : null;
       kids.push(s("g", { class: open ? "peb" : null, role: open ? "button" : "img", tabindex: open ? 0 : null, "aria-label": `${name}, ${what}, ${done ? "done" : b.now ? "in progress" : "not yet"}`, onclick: open, onkeydown: open && (e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }) },
         s("circle", { class: "rim" + (b.now ? " now" : ""), cx: px, cy: py, r: R, fill: done || b.now ? col : "#14263f", stroke: done || b.now ? "#0b1728" : col, "stroke-width": 1.5, "stroke-dasharray": done || b.now ? null : "3 3" }),
         b.two ? s("circle", { cx: px, cy: py, r: R / 2.6, fill: done ? "#0f1e33" : "none", stroke: done ? "none" : col }) : null));
@@ -1006,13 +1009,62 @@ function renderRun() {
   renderBallot(); renderGuide(); renderSheet();
 }
 function renderGuide() { // comments to a review that is not finished; the box itself is never redrawn, so typing is safe
-  const r = S.run; $("guide").hidden = !(r.peer && r.status !== "complete" && engine.hello.protocol >= 5) || asks(r.folder); // an open question has its own comment box
+  const r = S.run, box = $("g-text"); $("guide").hidden = !(r.peer && r.status !== "complete" && engine.hello.protocol >= 5) || asks(r.folder); // an open question has its own comment box
   $("g-now").hidden = !(r.live && r.current);
-  put($("g-list"), (r.notes || []).slice().reverse().map(n => h("li", {}, h("b", { text: n.text }), ` ${when(n.at)}, ${n.used ? `used from request ${n.used} on` : r.live ? "goes with the next request" : "goes with the next request when you resume"}`)));
+  if (box.dataset.folder !== r.folder) { box.dataset.folder = r.folder; box.value = typedHere[r.folder] ?? r.drafts?.guide?.note ?? ""; } // each review keeps its own unsent text
+  const said = sayings(r), last = said.filter(x => x.kind === "comment").at(-1);
+  put($("g-last"), h("span", { text: last ? `Last comment, ${when(last.at)}: “${last.text.length > 110 ? last.text.slice(0, 110).trimEnd() + "…" : last.text}”${/[.!?…]$/.test(last.text) ? "" : "."} ${reach(last, r)}.` : "" }), said.length ? h("button", { class: "bare", text: `All your notes (${said.length})`, onclick: () => seeNotes() }) : null);
 }
+// ---------- the owner's notes ----------
+const CHOSE = { continue: "Accept and continue", revise: "Revise with my comments" };
+function sayings(r) { // everything the owner told this council, oldest first; an older engine sends the two parts without dates for the answers
+  const all = r.said || [...Object.entries(r.owner || {}).map(([id, v]) => ({ kind: "answer", id, at: "", where: r.stages[stageOf(id)] ? `Stage ${stageOf(id) + 1}: ${r.stages[stageOf(id)].title}` : "Briefing", title: id.includes(".base") ? "Which version should be the base?" : "A question of the council", chose: (id.startsWith("s0.owner") && v.choice === "continue" ? "Start the work with this brief" : CHOSE[v.choice]) || (id.includes(".base") ? `Use ${seat(r, v.choice.replace(/2$/, "")).name}'s ${v.choice.endsWith("2") ? "second" : "first"} version` : v.choice), auto: v.auto, text: v.comment, question: "" })), ...(r.notes || []).map((n, i) => ({ kind: "comment", id: "note" + (i + 1), at: n.at, where: "", text: n.text, used: n.used }))];
+  return all.filter(x => !x.auto || x.text);
+}
+const reach = (x, r) => x.used ? `It was used from request ${x.used} on` : r.status === "complete" ? "It came after the last request" : r.live ? "It goes with the next request" : "It goes with the next request when you resume";
+const asText = (x, r) => [x.kind === "answer" ? x.title : "Comment to the council", [x.at && when(x.at), x.where].filter(Boolean).join(", "), x.kind === "answer" ? "You chose: " + x.chose : "", x.text].filter(Boolean).join("\n");
+const copy = (text, done) => guard(async () => { await navigator.clipboard.writeText(text); toast(done); });
+function noteCard(x, r, own) {
+  const long = x.text.length > 900 || x.text.split("\n").length > 12, body = x.text ? h("p", { class: "said" + (long ? " cut" : ""), text: x.text }) : null;
+  const more = long ? h("button", { class: "bare", "aria-expanded": "false", text: "Show all of it", onclick: () => { const cut = body.classList.toggle("cut"); more.textContent = cut ? "Show all of it" : "Show less"; more.setAttribute("aria-expanded", String(!cut)); } }) : null;
+  return h("article", { id: own ? "n-" + x.id : null, tabindex: own ? -1 : null },
+    h("h3", { text: x.kind === "answer" ? x.title : "Comment to the council" }),
+    h("p", { class: "soft small", text: [x.at && when(x.at), x.where].filter(Boolean).join(", ") + (x.kind === "comment" && own ? `. ${reach(x, r)}.` : "") }),
+    x.kind === "answer" ? h("p", { class: "chose", text: "You chose: " + x.chose }) : null, body,
+    h("div", { class: "row" }, more, x.text ? h("button", { class: "bare", text: "Copy", onclick: copy(x.text, "Copied.") }) : null, own && x.question ? h("button", { class: "bare", text: "See the question", onclick: () => { S.tab = "notes"; S.reply = x.question; renderSheet(); } }) : null));
+}
+async function notesSheet(r, box, mine) {
+  const said = sayings(r), key = r.folder + "#notes" + JSON.stringify([said.map(x => [x.id, x.used]), r.live, r.status]);
+  if (box.dataset.name === key && box.childElementCount) return; // keep what is unfolded
+  const others = engine.hello.protocol >= 7 && !engine.sample ? (await call("notes", { root: S.root })).filter(x => x.folder !== r.folder) : [];
+  if (mine !== sheetTurn) return;
+  box.dataset.name = key;
+  put(box, h("div", { id: "notes" },
+    said.length ? h("div", { class: "row bar", style: "margin:0" }, h("button", { text: "Copy all", onclick: copy(said.map(x => asText(x, r)).join("\n\n"), "All notes copied.") }), engine.hello.protocol >= 7 ? h("span", { class: "soft small", text: "Newest first. Also kept as Your_Notes.md in this review's folder." }) : null)
+      : h("p", { class: "soft", text: "Nothing yet. Your answers to the council's questions, the versions you pick and your comments appear here." }),
+    said.slice().reverse().map(x => noteCard(x, r, true)),
+    others.length ? h("h3", { text: "Other reviews of this project" }) : null,
+    others.map(o => h("details", {}, h("summary", { text: `${o.title}, ${when(o.created)} (${o.said.filter(x => !x.auto || x.text).length})` }), h("div", {}, o.said.filter(x => !x.auto || x.text).reverse().map(x => noteCard(x, r, false)))))));
+}
+async function seeNotes(id) {
+  S.tab = "notes"; S.reply = ""; await renderSheet(); $("tabs").scrollIntoView({ block: "start" });
+  const at = id && $("n-" + id); if (at) { at.classList.add("here"); at.scrollIntoView({ block: "center" }); at.focus({ preventScroll: true }); setTimeout(() => at.classList.remove("here"), 2500); }
+}
+// What is typed and not sent is kept by the engine, so closing the window or answering later loses nothing.
+const drafting = {}, typedHere = {};
+function keepDraft(folder, key, value) {
+  if (engine.hello.protocol < 7 || engine.sample) return;
+  const id = folder + " " + key; clearTimeout(drafting[id]?.timer);
+  const send = () => { delete drafting[id]; if (S.run?.folder === folder) (S.run.drafts ||= {})[key] = value; return call("draft", { folder, key, value }).catch(() => {}); };
+  drafting[id] = { send, timer: setTimeout(send, 400) };
+}
+function dropDraft(folder, key) { const id = folder + " " + key; clearTimeout(drafting[id]?.timer); delete drafting[id]; }
+const sendDrafts = () => Object.values(drafting).forEach(x => { clearTimeout(x.timer); x.send(); });
+addEventListener("beforeunload", sendDrafts); addEventListener("blur", sendDrafts); // by "pagehide" the engine is already out of reach
 async function sendGuide(restart) {
   const box = $("g-text"), text = box.value.trim(), r = S.run;
   if (!text) { box.focus(); return toast("Write your comment first."); }
+  dropDraft(r.folder, "guide"); delete typedHere[r.folder];
   const d = await call("note", { folder: r.folder, text, restart });
   box.value = ""; toast(d.restarted ? "Sent. The current step starts again with your comment." : "Sent. The next request carries it."); await openRun(r.folder, true);
 }
@@ -1031,18 +1083,24 @@ function renderBallot() {
   });
   const share = h("div", { class: "share" }, h("b", { text: "They ask to give every member these files in full" }), h("p", { class: "small", text: "Only ticked files are shared." }),
     files.map(f => h("label", { class: "opt" }, h("input", { type: "checkbox", value: f.file, checked: f.fits, disabled: !f.fits }), h("span", {}, f.file, h("em", { text: f.fits ? `  ${KB(f.chars)}` : `  ${KB(f.chars)}, too long to add; members with folder access can open it` })))));
+  const old = S.run.drafts?.[a.key]; // what was typed before the window was closed or the answer was put off
+  if (old) { note.value = old.note || ""; own.forEach((x, i) => { x.value = old.own?.[i] || ""; }); old.pick?.forEach((j, i) => { const x = asked.querySelector(`input[name=b-q${i}][value="${j}"]`); if (x) x.checked = true; }); }
+  const typed = () => { const v = { note: note.value, own: own.map(x => x.value), pick: qs.map((q, i) => Number(asked.querySelector(`input[name=b-q${i}]:checked`)?.value ?? -1)) }; keepDraft(a.folder, a.key, v.note.trim() || v.own.some(x => x.trim()) || v.pick.some((j, i) => j >= 0 && j !== qs[i].recommended) ? v : null); };
+  for (const x of [note, asked]) { x.addEventListener("input", typed); x.addEventListener("change", typed); }
   const answer = guard(async (choice, sure) => {
     const got = replies(), lines = got.map((x, i) => (x.text ? `${i + 1}. ${x.q.text}\n   Answer: ${x.text}` : "")).filter(Boolean);
     const comment = [lines.length ? "Answers to their questions:\n" + lines.join("\n") : "", note.value.trim()].filter(Boolean).join("\n\n");
     if (choice === "revise" && !note.value.trim() && !got.some(x => x.other)) { note.focus(); return toast("Write what should change first."); }
     if (choice === "continue" && !first && !sure && got.some(x => x.other) && a.options.some(o => o[0] === "revise"))
       return dialog("Your answers change the result", h("p", { text: "You chose something other than their recommendation. Accepting keeps this text as it is and passes your answers on to later stages." }), [h("button", { type: "button", text: "Accept as it is", onclick: () => { $("dlg").close(); answer("continue", true); } }), h("button", { type: "submit", class: "go", text: "Revise with my answers" })], () => { $("dlg").close(); answer("revise"); });
+    if (choice) dropDraft(a.folder, a.key);
     await call("answer", { ...(engine.hello.protocol >= 6 ? { folder: a.folder } : {}), key: a.key, choice, comment: choice ? comment : "", ...(files.length ? { files: [...share.querySelectorAll("input:checked")].map(x => x.value) } : {}) });
   });
   const text = a.summary.replace(/^# .*\n/, "").replace(qs.length ? /^## Questions for you[^\n]*\n[\s\S]*?(?=^## |$(?![\s\S]))/m : /^$(?!)/, "");
   put(b, h("h2", { class: "title", text: a.title }), h("p", { class: "lead", text: a.lead }), qs.length ? asked : null, files.length ? share : null, doc(text, true),
     h("label", {}, h("b", { text: qs.length ? "Anything else they should know or change (optional)" : "Your comments (needed only for a revision)" }), note),
     h("div", { class: "row vote" }, a.options.map(([v, cap]) => h("button", { class: v === a.recommended ? "go" : null, text: cap + (v === a.recommended ? " (recommended)" : ""), onclick: () => answer(v) })), h("button", { class: "bare", text: "Answer later", onclick: () => answer("") })),
+    engine.hello.protocol >= 7 ? h("p", { class: "small", style: "margin-top:12px", text: "What you write here is kept until you answer. Afterwards you find it under “Your notes”." }) : null,
     a.until ? h("p", { class: "small", style: "margin-top:12px", text: `Without an answer by ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, the recommended option is used.` }) : null);
 }
 function seeSetup() { S.tab = "setup"; S.reply = ""; renderSheet(); $("tabs").scrollIntoView({ block: "start" }); }
@@ -1080,17 +1138,18 @@ let sheetTurn = 0;
 async function renderSheet() {
   const r = S.run, mine = ++sheetTurn;
   const files = r.files.filter(f => DOCS[f] || !r.files.includes("All_Stages.md")).filter(f => DOCS[f] || !(r.files.includes("Final.md") && r.stages.length === 1));
-  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ["replies", `Replies (${r.replies.length})`], ["setup", "Setup"], ["log", "Activity"]];
+  const tabs = [...files.map(f => [f, DOCS[f] || `Stage ${f.match(/\d+/)[0]} result`]), ...(r.peer ? [["notes", `Your notes (${sayings(r).length})`]] : []), ["replies", `Replies (${r.replies.length})`], ["setup", "Setup"], ["log", "Activity"]];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = files.length && !r.live ? files[0] : r.live && !engine.sample ? "log" : "replies";
   put($("tabs"), ...tabs.map(([id, cap]) => h("button", { role: "tab", "aria-selected": String(id === S.tab), text: cap, onclick: () => { S.tab = id; S.reply = ""; renderSheet(); } })));
   const box = $("sheet"), reader = async (name, back) => {
     if (box.dataset.name === r.folder + name && box.childElementCount) return;
     const text = await call("file", { folder: r.folder, name }); if (mine !== sheetTurn) return;
     box.dataset.name = r.folder + name;
-    put(box, h("div", { class: "row bar" }, back ? h("button", { text: "All replies", onclick: () => { S.reply = ""; renderSheet(); } }) : null, h("button", { text: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied as Markdown."); }) })), doc(text));
+    put(box, h("div", { class: "row bar" }, back ? h("button", { text: back, onclick: () => { S.reply = ""; renderSheet(); } }) : null, h("button", { text: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied as Markdown."); }) })), doc(text));
   };
   try {
-    if (S.tab === "replies" && S.reply) return await reader(S.reply, true);
+    if (S.tab === "replies" && S.reply) return await reader(S.reply, "All replies");
+    if (S.tab === "notes") return S.reply ? await reader(S.reply, "Your notes") : await notesSheet(r, box, mine);
     if (S.tab === "setup") return await setupSheet(r, box, mine);
     if (S.tab !== "replies" && S.tab !== "log") return await reader(S.tab);
   } catch (e) { box.dataset.name = ""; return put(box, h("p", { class: "bad", text: e.message })); }
@@ -1214,6 +1273,7 @@ async function boot(state = {}) {
   $("p-folder").onchange = pickSize; $("p-goal").addEventListener("input", pickSize);
   $("f-latest").onclick = guard(() => continueView());
   $("t-models").onclick = guard(modelsDialog); $("t-accounts").onclick = guard(accounts);
+  $("g-text").addEventListener("input", () => { if (S.run) typedHere[S.run.folder] = $("g-text").value; if (S.run) keepDraft(S.run.folder, "guide", $("g-text").value.trim() ? { note: $("g-text").value } : null); });
   $("t-engine").hidden = !!window.areopagusFolder;
   if (window.areopagusFolder) addEventListener("beforeunload", e => { if (engine?.p && (S.running.length || S.busy)) e.preventDefault(); }); // closing the window stops a review
   $("t-engine").onclick = () => (engine?.sample ? toast("The installed app shows where its engine runs here.") : S.busy ? toast("Stop the running review first.") : engineSettings(""));

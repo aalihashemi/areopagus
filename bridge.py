@@ -18,7 +18,7 @@ import peer as P
 import scan, kinds
 from team import clients, Stop, require
 
-PROTOCOL = 6
+PROTOCOL = 7
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -516,11 +516,13 @@ class Bridge:
         if P.is_peer(raw):
             s, _ = P.readrun(folder)
             last = "Final.md"
+            more = [folder / P.SAID]
         else:
+            more = []
             s, _, _ = T.readrun(folder)
             last = s["results"][-1]["file"] if s["results"] else "Recommendation.md"
         require(s["status"] == "complete", "Resume this review to finish it first.")
-        paths = [folder / "Materials.md", folder / last]
+        paths = [folder / "Materials.md", folder / last, *more]
         c = T.upgrade(s["settings"]) | dict(
             mode=T.PEER,
             seed="",
@@ -660,12 +662,31 @@ class Bridge:
         request and asks it again with the comment."""
         folder = self.folder(folder)
         notes = P.add_note(folder, text)
+        P.keep_draft(folder, "guide", None)
         restarted = False
         with self.state:
             if restart and self.live(folder) and folder not in self.pending:
                 self.jobs[self.home(folder)]["redo"].set()
                 restarted = True
         return dict(notes=notes, restarted=restarted)
+
+    def do_draft(self, folder, key, value=None):
+        """Keeps what the owner is typing until it is sent."""
+        P.keep_draft(self.folder(folder), key, value)
+        return True
+
+    def do_notes(self, root):
+        """What the owner told the council in every review of this project, newest review first."""
+        out = []
+        for row in self.do_runs(root):
+            if row["peer"]:
+                folder = Path(row["folder"])
+                notes = P.said(folder, P.readrun(folder)[0])
+                if notes:
+                    out.append(
+                        dict(folder=row["folder"], title=row["title"], created=row["created"], said=notes)
+                    )
+        return out
 
     def do_answer(self, key, choice="", comment="", files=(), folder=""):
         with self.state:
@@ -681,6 +702,7 @@ class Bridge:
                 comment = str(comment or "").strip()
                 require(choice != "revise" or comment, "Write what should change first.")
                 box["answer"] = dict(choice=choice, comment=comment, files=[str(f) for f in files])
+                P.keep_draft(next(f for f, b in self.pending.items() if b is box), key, None)
             box["event"].set()  # without a choice the review pauses here
         return True
 
@@ -813,6 +835,8 @@ class Bridge:
                 for k, v in s["owner"].items()
             },
             votes=self.votes(eng),
+            said=P.said(folder, s),
+            drafts=P.drafts(folder),
         )
 
     def votes(self, eng):
