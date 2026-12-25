@@ -18,7 +18,7 @@ import peer as P
 import scan, kinds
 from team import clients, Stop, require
 
-PROTOCOL = 8
+PROTOCOL = 9
 RECENT = HERE / "recent_projects.json"
 RUNFILE = re.compile(r"[A-Za-z0-9_]{1,80}\.(?:md|txt)")
 READ_LIMIT = 6_000_000
@@ -498,14 +498,18 @@ class Bridge:
         s, text = self.unfinished(folder)
         out = self.shown(folder.parent.parent, s["settings"], text, T.signature(s), P.progress(s)[0])
         used, limit = out["done"], s["settings"]["budget"] + s.get("extra", 0)
-        return out | dict(budget=limit, need_more=used >= limit, reason=s.get("reason") or "")
+        return out | dict(
+            budget=limit, need_more=used >= limit, reason=s.get("reason") or "", can_save=not s.get("saver")
+        )
 
-    def do_resume(self, folder, token, more=0):
+    def do_resume(self, folder, token, more=0, saver=False):
         folder = self.folder(folder)
         s, _ = self.unfinished(folder)
         require(token == T.signature(s), "The review changed since the preview. Open it again.")
         if more:
             P.allow_more(folder, more)
+        if saver:
+            P.start_saving(folder)
         return self.submit(folder)
 
     def unfinished(self, folder):

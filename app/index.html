@@ -653,14 +653,16 @@ async function accounts() {
 }
 function previewDialog(d, title, go, label) {
   const more = d.need_more ? h("input", { id: "d-more", type: "number", min: 1, max: 100, value: 10 }) : null;
+  const saver = d.can_save ? h("input", { id: "d-saver", type: "checkbox" }) : null; // a review started before protocol 9
   dialog(title, [
     h("p", { text: `${d.level} level, about ${d.lo} to ${d.hi} requests${d.done ? `, ${d.done} already made` : ""}. Stops at ${d.budget}.` }),
     h("p", { text: `Council: ${councilLine(d.council)}` }),
     more ? h("label", {}, h("b", { text: "The budget is used up. How many more requests may it use?" }), more) : null,
+    saver ? h("label", { class: "opt" }, saver, h("span", {}, "Use less of your plan for the rest of this review", h("em", { text: "  Members get the project files once and revise long texts with edits. Leave it off to finish the way it started." }))) : null,
     h("ul", { class: "small" }, d.warnings.map(w => h("li", { text: w }))),
     h("pre", { tabindex: 0, "aria-label": "Everything that will be sent", text: d.content }),
   ], h("button", { type: "submit", class: "go", text: label }), guard(async () => {
-    const r = await go(more ? Number(more.value) || 0 : 0);
+    const r = await go(more ? Number(more.value) || 0 : 0, !!saver?.checked);
     $("dlg").close(); await refreshRuns(); await openRun(r.folder); if (r.queued) toast("Added to the queue.");
   }));
 }
@@ -1000,7 +1002,7 @@ function stateOf(r) {
 }
 async function resume(folder) {
   const d = await call("resume_preview", { folder });
-  previewDialog(d, d.done ? "Check before it continues" : "Check what will be sent", more => call("resume", { folder, token: d.token, more }), d.busy ? "Add to the queue" : "Continue");
+  previewDialog(d, d.done ? "Check before it continues" : "Check what will be sent", (more, saver) => call("resume", { folder, token: d.token, more, ...(saver ? { saver } : {}) }), d.busy ? "Add to the queue" : "Continue");
 }
 async function followUp(folder) {
   const d = await call("followup", { folder }); if (d.root !== S.root) await openProject(d.root);

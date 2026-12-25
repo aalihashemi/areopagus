@@ -235,9 +235,35 @@ def room(provider, model=""):
     return SMALL_ROOM if SMALL_MODELS.match(model or "") else ROOM[provider]
 
 
-def large(provider, model, task):
-    """Whether this request needs the large window that the model has and its client does not use by default."""
-    return len(task) > LONG and room(provider, model) != SMALL_ROOM
+def large(provider, model, task, held=0):
+    """Whether this request needs the large window that the model has and its client does not use by default.
+    held: characters that the copied session already holds."""
+    return len(task) + held > LONG and room(provider, model) != SMALL_ROOM
+
+
+# A client that can copy a saved session gets the project files once. Every request then starts from an unsaved copy of
+# that session, so the provider can read the files from its cache instead of processing them again.
+COPIES = {}  # provider -> whether its client can do that, found out by check()
+READ_TOKENS = 60_000  # Codex cuts the middle out of longer output, after about 10,000 tokens by default
+
+
+def saved_session(provider, session):
+    """The files in which a client keeps a session on this computer."""
+    session = sid(session)
+    if provider == "claude":
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        return [x for x in home.glob(f"projects/*/{session}*") if x.name in (session, session + ".jsonl")]
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return list(home.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl"))
+
+
+def forget(provider, session):
+    """Delete a session that this tool saved."""
+    try:
+        for x in saved_session(provider, session):
+            shutil.rmtree(x, ignore_errors=True) if x.is_dir() else x.unlink()
+    except (OSError, Stop):
+        pass
 
 
 def env_for_clients():
@@ -362,7 +388,9 @@ def invoke(argv, folder, body="", cancel=None, timeout=40, extra=None):
                     if cancel and cancel.is_set():
                         raise Stop("Stopped by user. The provider may count the interrupted request.")
                     if time.monotonic() - start > timeout:
-                        raise Stop("Client timed out. Delivery is uncertain. No automatic retry.")
+                        late = Stop("Client timed out. Delivery is uncertain. No automatic retry.")
+                        late.unsure = True
+                        raise late
                     try:
                         out, err = proc.communicate(msg, timeout=0.45)
                         return proc.returncode, out.decode("utf8", "replace"), err.decode("utf8", "replace")
@@ -439,6 +467,9 @@ def check(names, log=print, models=None, wanted=None):
             + " CLI changed. Missing options: "
             + (", ".join(missing) or "help unavailable")
             + ".",
+        )
+        COPIES[name] = bool(
+            "--fork-session" in out if name == "claude" else re.search(r"(?m)^\s+fork\s", out)
         )
         version = ""
         if name == "claude":
@@ -577,11 +608,27 @@ def codex_sandbox():
 
 
 def command(
-    name, binary, folder, session, native, web, model="", root=None, effort="", sandbox="", big=False
+    name,
+    binary,
+    folder,
+    session,
+    native,
+    web,
+    model="",
+    root=None,
+    effort="",
+    sandbox="",
+    big=False,
+    copy=None,
 ):
-    """big: use the model's large context window. root: a project folder both clients may read (read-only). None keeps them sealed to the prompt."""
+    """big: use the model's large context window. root: a project folder both clients may read (read-only). None keeps them sealed to the prompt.
+    copy: a saved session that this request starts from; the session itself stays as it is and the copy is not saved.
+    """
     if session:
         session = sid(session)
+    if copy:
+        copy = sid(copy)
+        require(not native and not session, "A copied session is never saved.")
     require(valid_model(model or ""), "Invalid model name.")
     if name == "gemini":
         # Antigravity CLI. These settings apply to this run only and are never saved. Every tool is denied, and
@@ -629,6 +676,8 @@ def command(
             a += ["--disallowedTools", "Read(./Team_Reviews/**)"]
         if tools:
             a += ["--allowedTools", *tools]
+        if copy:
+            a += ["--resume", copy, "--fork-session"]
         if not native:
             a += ["--no-session-persistence"]
         elif session:
@@ -647,7 +696,9 @@ def command(
             "read-only",
             "--skip-git-repo-check",
             "--ignore-user-config",
-            "--no-subagents",
+            *(
+                () if copy or session else ("--no-subagents",)
+            ),  # a saved session keeps this and refuses the option
             "--json",
             "--color",
             "never",
@@ -667,6 +718,10 @@ def command(
             ("log_dir", state.as_posix()),
         ):
             a += ["-c", key + "=" + json.dumps(value)]
+        if (
+            root
+        ):  # the project's files in one piece: the member also has to ask for it, see READ_RULE in peer.py
+            a += ["-c", f"tool_output_token_limit={READ_TOKENS}"]
         if big:  # by default Codex shortens the conversation at about 245,000 tokens
             a += ["-c", "model_context_window=872000"]
         if sandbox:
@@ -675,6 +730,8 @@ def command(
             a += ["--ephemeral"]
         elif session:
             a += ["resume", "--skip-git-repo-check", "--json", session]
+        if copy:
+            a += ["fork", copy]
         a += ["-"]
     return a
 
@@ -771,6 +828,7 @@ def decode(name, rc, out, err, native, session, codes=()):
                 "no rollout found",
                 "no saved session",
                 "thread not found",
+                "thread not loaded",
             )
         ):
             why = "saved session unavailable. Resume with project transcript recovery"
@@ -800,7 +858,10 @@ class Service:
         self.members = members or {}
         self.sandbox = codex_sandbox()
 
-    def __call__(self, name, task, folder, session, native, web, root=None, effort=None):
+    def can_copy(self, name):
+        return COPIES.get(self.members.get(name, {}).get("provider", name), False)
+
+    def __call__(self, name, task, folder, session, native, web, root=None, effort=None, copy=None, held=0):
         require(
             not managed_offline(),
             "This managed shell disables networking. Start the launcher on your own computer.",
@@ -810,7 +871,7 @@ class Service:
         )
         kind, model, effort = m["provider"], m["model"], effort or m["effort"]
         codes = []
-        big = large(kind, model, task)
+        big = large(kind, model, task, held)
         where_to = root or folder
         if kind == "gemini":
             require(not native and not web and not root, "The Gemini member reads only the text it is sent.")
@@ -818,7 +879,7 @@ class Service:
             parts, codes = agy_parts(task)
             task = "".join(json.dumps(dict(event="user", message=dict(content=x))) + "\n" for x in parts)
         a = command(
-            kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox, big
+            kind, self.bins[kind], folder, session, native, web, model, root, effort, self.sandbox, big, copy
         )
         extra = {}
         if (

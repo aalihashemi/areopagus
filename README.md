@@ -161,6 +161,15 @@ Each review keeps its own copy of its setup. Open it at any time under **Setup**
 
 **Long documents.** A request can hold about 1 million characters. When the versions of a stage are long, each request is fitted to its member: the project files are listed for a member to open instead of included, and the client is asked for the model's large context window. If a merge is still too long, the versions with the fewest votes are left out, and the log says so. Long requests use more of your plan.
 
+**Less repeated work.** Reviews use your plan sparingly, without giving a member less to work with:
+
+- **Files are sent once.** Each Claude and Codex member gets the project files in a session of its own. Every later request starts from an unsaved copy of that session, so the provider can read the files from its cache. The caches last about an hour for Claude and half an hour for Codex. After a longer pause a request costs what it did before. The session holds nothing but the files, so versions and authors stay hidden.
+- **Project notes.** In the briefing, members write down facts with an exact quote and the file it comes from. The program looks up every quote and drops a fact whose quote is not there. Later requests carry the notes, and the next review of the project starts with those whose files have not changed. The final audit does not get them, so it works from the files.
+- **Edits instead of rewrites.** For a long text, the author sends only the passages that change, and the program puts them in. The rest stays exactly as it was, and the checkers see each change. If a passage is not found exactly once, nothing is guessed: the author is asked for the complete text.
+- **Whole files for Codex.** Codex members read a long file in one piece, where they used to get it in parts.
+
+If a client cannot copy a session, its member gets the files with every request. A review started with an older version goes on as it was started. When you resume it, you can tick **Use less of your plan for the rest of this review**. The activity log shows what each request read new, read from the cache and wrote.
+
 **Usage limits.** When a member reaches a usage limit, or its service is overloaded, the review waits and tries again every 10 minutes, for up to 12 hours, as long as the window stays open. You can stop it meanwhile and resume later. A limit that waiting cannot fix, such as an empty credit balance, stops the review. When a review stops, the queue of its project pauses.
 
 ## Turn modes
@@ -240,6 +249,7 @@ Each review is saved under `Team_Reviews/<run>` in the project folder:
 | `Pages/` | Web pages the members drew, such as screens, layouts and diagrams |
 | `Your_Notes.md` | Everything you told the council: answers, choices and comments |
 | `Owner_guidance.json` | Your comments during the review, as the engine reads them |
+| `Project_Notes.md` | The facts from the briefing, each with its quote and file. The copy for later reviews is `Team_Reviews/Project_Notes.json`; delete it to start without them |
 | `Materials.md`, `Added_materials.md`, `status.json` | The input snapshot and run state, with hashes that detect edits |
 
 An incomplete reply or a dropped connection is asked for once more before a run stops. Runs can be resumed after any stop. Completed replies are never requested again.
@@ -252,6 +262,7 @@ An incomplete reply or a dropped connection is asked for once more before a run 
 - **Gemini members see only the text they are sent.** They never get folder or web access. Areopagus starts Antigravity CLI in an empty folder with a rule for that run that denies every tool, and warns you if a tool ran anyway. Your own Antigravity settings are not changed. The Antigravity CLI cuts a single message after about 190 KB without saying so, so Areopagus sends long requests in parts and checks that the end of every part arrived.
 - Google may use what you send through Antigravity to improve its products unless you turn that off: run `agy`, type `/config` and switch off **Enable Telemetry**. Do this before you send confidential work.
 - Materials and replies go to the companies of your council members under your own accounts. The preview names them and shows what is sent.
+- While a review is unfinished, Claude Code and Codex each keep a saved session with the project files in their own folder on your computer, one for each member. Areopagus deletes it when the review is complete.
 - Treat model output as untrusted. Areopagus never edits your source files or runs model output.
 
 ## Models and usage

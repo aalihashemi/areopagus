@@ -1757,7 +1757,7 @@ else:
         root = str(self.root)
         with mock.patch.object(kinds, "FILE", self.root / "my_kinds.json"):
             hello = call("hello")
-            self.assertEqual((hello["protocol"], hello["kinds"]), (8, {}))
+            self.assertEqual((hello["protocol"], hello["kinds"]), (9, {}))
             self.assertEqual(hello["continuing"], t.CONTINUE)
             cfg = self.peerconfig(checkpoints="After every stage", quality="Standard", files=["résumé.md"])
             begin = lambda c: call(
@@ -2283,7 +2283,7 @@ else:
         self.assertEqual(ask("/send", "POST", hello, Origin="http://" + here, **key).status, 200)
         while not (line := stream.readline().strip()):
             pass
-        self.assertEqual(json.loads(line)["data"]["protocol"], 8)
+        self.assertEqual(json.loads(line)["data"]["protocol"], 9)
         self.assertEqual(json.loads(ask("/state", **key).read()), dict(open=True))
         self.assertEqual(ask("/show", "POST", str(self.root), **key).status, 400)  # not a saved review
         ask("/events", **key | {"X-Page": "b"})  # the newest page wins
@@ -2334,6 +2334,302 @@ else:
         self.assertEqual(json.loads(one)["data"]["files"][0]["file"], "résumé.md")
         self.assertFalse(json.loads(two)["ok"])
         self.assertEqual(r.returncode, 0)
+
+    # ----- files sent once, project notes and edits -----
+    def test_edits_are_put_in_or_refused(self):
+        text = "# Plan\n\nThe pump uses “5 V” and\ntwo valves.\n\nSpare part.\n\nEnd. The end."
+        block = lambda old, new: f"<<<FIND\n{old}\n<<<WITH\n{new}\n<<<END\n"
+        tail = "## Change log\nlisted\n## Questions for the owner\nNone"
+        out = P.put_in(
+            text,
+            "## Edits\n"
+            + block('uses "5 V" and two valves', "uses 9 V and one valve")
+            + "\n"
+            + block("Spare part.", "")
+            + tail,
+        )
+        self.assertEqual(P.final_of(out), "# Plan\n\nThe pump uses 9 V and one valve.\n\nEnd. The end.")
+        self.assertEqual(P.section(out, "change log"), "listed")
+        self.assertEqual(P.questions(out), "")
+        self.assertIn("> uses 9 V and one valve", P.section(out, P.CHANGES))
+        self.assertNotIn("Changes applied", P.without(out, P.CHANGES))
+        # headings inside an edit do not end the Final or the other sections
+        inside = P.put_in(text, "## Edits\n" + block("# Plan", "# Plan\n## Objections\nnone yet") + tail)
+        self.assertTrue(P.final_of(inside).startswith("# Plan\n## Objections"))
+        self.assertTrue(P.final_of(inside).endswith("The end."))
+        # the complete text is always accepted, and so is a reply without changes
+        self.assertEqual(P.final_of(P.put_in(text, "## Final\nA new plan\n" + tail)), "A new plan")
+        self.assertEqual(P.final_of(P.put_in(text, "## Edits\nNone\n" + tail)), text)
+        for reply, why in (
+            (block("The end", "x") + tail, None),
+            ("## Edits\n" + block("no such line", "x"), "edit 1 has no clear place: it is not in the text"),
+            ("## Edits\n" + block("nd", "x"), "it occurs"),
+            ("## Edits\n" + block("", "x"), "names no passage"),
+            ("## Edits\n" + block("Spare part.", "a") + block("part.", "b"), "overlap"),
+            ("## Edits\n<<<FIND\nSpare part.\n<<<WITH\nx\n", "not complete"),
+            ("## Edits\nI changed the pump.\n" + tail, "not in the form"),
+            ("I changed the pump.\n" + tail, "neither edits nor"),
+        ):
+            if why:
+                with self.assertRaisesRegex(t.Stop, why):
+                    P.put_in(text, reply)
+            else:
+                self.assertIn("End. x.", P.final_of(P.put_in(text, reply)))
+        with self.assertRaisesRegex(t.Stop, "not the complete text"):
+            P.put_in(text * 100, "## Final\nAs before, with the edits.\n" + tail)
+
+    def longfake(self, answers, **k):
+        """Drafts of about 9,000 characters; answers: kind -> the reply to it, one after the other."""
+        fake = self.peerfake(**k)
+
+        def svc(name, task, *a, **kw):
+            body, *rest = fake(name, task, *a, **kw)
+            kind = self.pcalls[-1]["kind"]
+            if kind in ("INDEPENDENT DRAFT", "MERGE"):
+                long = "\n".join(f"Line {i} stays as it is." for i in range(400))
+                body = body.replace("## Assumptions", long + "\n## Assumptions", 1).replace(
+                    "## Decisions", long + "\n## Decisions", 1
+                )
+            if answers.get(kind):
+                body = answers[kind].pop(0) + "\nEND_REVIEW"
+            return (body, *rest)
+
+        return svc
+
+    def test_long_texts_are_revised_with_edits(self):
+        edit = "## Edits\n<<<FIND\nLine 7 stays as it is.\n<<<WITH\nLine 7 is new.\n<<<END\n## Responses to objections\n| x | conceded | y |\n## Questions for the owner\nNone"
+        bad = edit.replace("Line 7 stays", "Line 7000 stays")
+        for first, asked in ((edit, 1), (bad, 2)):
+            f = P.newrun(self.store, self.peerconfig(quality="Quality", members=[]))
+            fake = self.longfake({"ANSWER OBJECTIONS": [first]}, checks=["OBJECT", "AGREE"])
+            s = self.peerrun(f, fake)
+            self.assertEqual(s["status"], "complete")
+            tasks = [x["task"] for x in self.pcalls if x["kind"] == "ANSWER OBJECTIONS"]
+            self.assertEqual(len(tasks), asked)
+            self.assertIn("<<<FIND", tasks[0])
+            self.assertNotIn("## Final — the complete revised deliverable", tasks[0])
+            recheck = next(x["task"] for x in self.pcalls if x["kind"] == "RECHECK")
+            if asked == 1:
+                final = (f / "Final.md").read_text("utf8")
+                self.assertIn("Line 6 stays as it is.\nLine 7 is new.\nLine 8 stays as it is.", final)
+                self.assertNotIn("Changes applied", final)
+                self.assertIn("ROUND 1: THE CHANGES", recheck)
+                self.assertEqual(recheck.count("Line 7 is new."), 2)  # in the text and among the changes
+            else:  # nothing is guessed: the member writes the whole text
+                self.assertNotIn("<<<FIND", tasks[1])
+                self.assertIn("## Final — the complete revised deliverable", tasks[1])
+                self.assertTrue(list(f.glob("Unfinished_*.txt")))
+                self.assertEqual(len(s["results"]), len({r["key"] for r in s["results"]}))
+        short = P.newrun(self.store, self.peerconfig())
+        self.peerrun(short, self.peerfake(check="OBJECT"))
+        self.assertFalse([x for x in self.pcalls if "<<<FIND" in x["task"]])
+
+    def test_project_files_are_sent_once_to_each_member(self):
+        (self.root / "Notes.md").write_text("NOTES " + "n" * 30_000, "utf8")
+        cfg = self.peerconfig(files=["Notes.md"], folder=True)
+        fake = self.peerfake()
+        made, gone, broken, lose = [], [], set(), set()
+
+        class Svc:
+            def can_copy(self, name):
+                return True
+
+            def __call__(self, name, task, folder, sid, native, web, **k):
+                if native:
+                    made.append((name, task, k))
+                    if name in broken:
+                        raise t.Stop("Claude stopped (1) — unsupported CLI settings.")
+                    return "READY", str(uuid.uuid4()), {}, "offline"
+                out = fake(name, task, folder, sid, native, web, **k)
+                if name in lose and k.get("copy"):
+                    return (P.LOST + "\nEND_REVIEW", *out[1:])
+                return out
+
+        def run():
+            made.clear()
+            self.pcalls.clear()
+            f = P.newrun(self.store, cfg)
+            with mock.patch.object(P.clients, "forget", lambda *a: gone.append(a)):
+                s = self.peerrun(f, Svc())
+            self.assertEqual((s["status"], s["copies"]), ("complete", {}))
+            return s
+
+        run()
+        self.assertEqual(sorted(x[0] for x in made), ["claude", "codex"])
+        self.assertEqual(len(gone), 2)  # the saved sessions are deleted at the end
+        for name, task, k in made:
+            self.assertIn("NOTES nnn", task)
+            self.assertNotIn("Design the next version", task)  # nothing but the files
+            self.assertEqual(k["root"], self.root)
+        for x in self.pcalls:
+            self.assertNotIn("NOTES nnn", x["task"])
+            self.assertIn("first message of this conversation", x["task"])
+            self.assertTrue(x["kw"]["copy"] and x["kw"]["held"] > 30_000)
+            self.assertNotIn("\0", x["task"])
+        broken.add("claude")  # a client that cannot do it gets the files with every request, as before
+        run()
+        for x in self.pcalls:
+            self.assertEqual("NOTES nnn" in x["task"], x["name"] == "claude")
+        broken.clear()
+        lose.add("codex")
+        run()
+        good = [x for x in self.pcalls if x["name"] == "codex" and "NOTES nnn" in x["task"]]
+        self.assertEqual(len(good), len([x for x in self.pcalls if x["name"] == "codex"]) - 1)
+        with mock.patch.dict(
+            P.clients.ROOM, codex=(31_000, 1_000_000)
+        ):  # too long together: files are listed, as before
+            lose.clear()
+            run()
+            self.assertEqual([x[0] for x in made], ["claude"])
+
+    def test_commands_for_a_copied_session(self):
+        c, one = P.clients, str(uuid.uuid4())
+        a = c.command("claude", "claude", self.root, None, False, False, root=self.root, copy=one)
+        self.assertEqual(a[-4:], ["--resume", one, "--fork-session", "--no-session-persistence"])
+        a = c.command("codex", "codex", self.root, None, False, False, root=self.root, copy=one)
+        self.assertEqual(a[-4:], ["--ephemeral", "fork", one, "-"])
+        self.assertNotIn("--no-subagents", a)  # Codex refuses it for a copy
+        self.assertIn("tool_output_token_limit=60000", a)
+        a = c.command("codex", "codex", self.root, None, False, False)
+        self.assertIn("--no-subagents", a)
+        self.assertNotIn("tool_output_token_limit=60000", a)
+        a = c.command("claude", "claude", self.root, None, True, False)
+        self.assertNotIn("--no-session-persistence", a)
+        with self.assertRaises(t.Stop):
+            c.command("claude", "claude", self.root, None, True, False, copy=one)
+        homes = dict(CLAUDE_CONFIG_DIR=str(self.root / "cc"), CODEX_HOME=str(self.root / "cx"))
+        mine = [
+            self.root / f"cc/projects/p/{one}.jsonl",
+            self.root / f"cx/sessions/2026/12/25/rollout-2026-{one}.jsonl",
+        ]
+        other = [x.with_name(x.name.replace(one, str(uuid.uuid4()))) for x in mine]
+        for x in mine + other:
+            x.parent.mkdir(parents=True, exist_ok=True)
+            x.write_text("x", "utf8")
+        with mock.patch.dict(os.environ, homes):
+            c.forget("claude", one)
+            c.forget("codex", one)
+            c.forget("codex", "not an id")
+        self.assertEqual([x.exists() for x in mine + other], [False, False, True, True])
+
+    def test_project_notes_keep_only_facts_that_the_files_prove(self):
+        (self.root / "Specs.md").write_text("# Specs\nThe pump runs at **5 V** and\ndraws 2 A.\n", "utf8")
+        fact = lambda a, b, d: f"FACT: {a}\nQUOTE: {b}\nFILE: {d}\n\n"
+        report = (
+            "## Files\nall\n## Facts and decisions\n"
+            + fact("The pump needs 5 V.", "“The pump runs at 5 V and draws 2 A.”", "`Specs.md`")
+            + fact("The pump needs 9 V.", "The pump runs at 9 V", "Specs.md")
+            + fact("From outside.", "The pump runs at 5 V", "../Other.md")
+            + "## Conflicts\nNone\n## Questions for the owner\nNone"
+        )
+        fake = self.peerfake()
+
+        def svc(name, task, *a, **k):
+            body, *rest = fake(name, task, *a, **k)
+            if self.pcalls[-1]["kind"] == "READING" and name == "claude":
+                body = report + "\nEND_REVIEW"
+            return (body, *rest)
+
+        cfg = self.peerconfig(files=["Specs.md"], briefing=True, quality="Quality")
+
+        def run():
+            f = P.newrun(self.store, cfg)
+            self.assertEqual(self.peerrun(f, svc)["status"], "complete")
+            return f, {x["kind"]: x["task"] for x in self.pcalls}
+
+        f, got = run()
+        note = '- The pump needs 5 V. ["The pump runs at 5 V and draws 2 A." — Specs.md]'
+        self.assertEqual(len(t.load(self.store / "Project_Notes.json")), 1)
+        self.assertIn(note, (f / "Project_Notes.md").read_text("utf8"))
+        for kind in ("INDEPENDENT DRAFT", "BLIND REVIEW", "MERGE", "CHECK"):
+            self.assertIn(note, got[kind], kind)
+            self.assertNotIn("9 V", got[kind])
+        self.assertNotIn("PROJECT NOTES", got["FINAL AUDIT"])  # the last look goes to the files
+        self.assertNotIn("PROJECT NOTES", got["READING"])
+        self.assertIn("QUOTE: the passage", got["READING"])
+        self.assertEqual(P.readable(report).count("QUOTE"), 0)
+        self.assertIn("- The pump needs 5 V. (`Specs.md`)", P.readable(report))
+        report = report.replace("5 V.", "5 V only.", 1).replace(
+            "The pump runs at 5 V and draws 2 A.", "no such words here"
+        )
+        self.pcalls.clear()
+        _, got = run()  # the next review of this project starts with them
+        self.assertIn(note, got["READING"])
+        self.assertIn(note, got["INDEPENDENT DRAFT"])
+        (self.root / "Specs.md").write_text("The pump runs at 5 V and draws 2 A. Changed.", "utf8")
+        self.pcalls.clear()
+        _, got = run()
+        self.assertNotIn("PROJECT NOTES", got["READING"])  # the file changed, so its notes are gone
+
+    def test_older_reviews_go_on_as_they_were_started(self):
+        (self.root / "Notes.md").write_text("NOTES " + "n" * 30_000, "utf8")
+        cfg = self.peerconfig(files=["Notes.md"], folder=True, briefing=True, quality="Quality")
+        for saver in (False, True):
+            f = P.newrun(self.store, cfg)
+            s = t.load(f / "status.json")
+            del s["saver"]
+            t.save(f / "status.json", s)
+            fake = self.longfake({}, checks=["OBJECT", "AGREE"])
+            fake_copy = type(
+                "Svc", (), dict(can_copy=lambda *_: True, __call__=lambda _, *a, **k: fake(*a, **k))
+            )()
+            if saver:
+                P.start_saving(f)
+                self.peerrun(f, fake_copy)
+                self.assertTrue(any(x["native"] for x in self.pcalls))  # it asks for a saved session
+                self.assertTrue(any("<<<FIND" in x["task"] for x in self.pcalls))
+                continue
+            self.assertEqual(self.peerrun(f, fake_copy)["status"], "complete")
+            for x in self.pcalls:
+                self.assertFalse(x["native"] or "copy" in x["kw"])
+                for word in (
+                    "<<<FIND",
+                    "PROJECT NOTES",
+                    "QUOTE:",
+                    "max_output_tokens",
+                    "first message of this conversation",
+                ):
+                    self.assertNotIn(word, x["task"])
+                if x["kind"] != "ACCESS CHECK":
+                    self.assertIn("NOTES nnn", x["task"])
+            self.assertFalse(
+                (self.store / "Project_Notes.json").exists() or (f / "Project_Notes.md").exists()
+            )
+
+    def test_the_versions_with_the_fewest_votes_are_left_out_first(self):
+        council = [self.FABLE, self.ASTRA, self.OPUS | dict(role="advise")]
+        rank = "B, C, D, A"
+        fake = self.peerfake(ranks=dict(fable=rank, astra=rank, opus=rank))
+        size = 200_000
+
+        def svc(name, task, *a, **k):
+            body, *rest = fake(name, task, *a, **k)
+            if "DRAFT" in self.pcalls[-1]["kind"]:
+                body = body.replace(
+                    "## Assumptions", f"{len(self.pcalls)}z" * (size // 2) + "\n## Assumptions", 1
+                )
+            return (body, *rest)
+
+        with (
+            mock.patch.dict(P.clients.ROOM, claude=(500_000, 700_000), codex=(500_000, 700_000)),
+            mock.patch.object(P.Run, "letters", lambda self, k: dict(zip("ABCD", self.ids()))),
+        ):
+            cfg = self.peerconfig(quality="Quality", members=t.name_members(council))
+            f = P.newrun(self.store, cfg)
+            fits = P.clients.ROOM["claude"]
+            with mock.patch.dict(P.clients.ROOM, claude=(500_000, 2_000_000), codex=(500_000, 2_000_000)):
+                with self.assertRaises(t.Stop):
+                    self.peerrun(
+                        f,
+                        lambda *a, **k: (
+                            svc(*a, **k) if len(self.pcalls) < 7 else (_ for _ in ()).throw(t.Stop("halt"))
+                        ),
+                    )
+            self.assertEqual(P.clients.ROOM["claude"], fits)
+            self.peerrun(f, svc)
+        merge = next(x["task"] for x in self.pcalls if x["kind"] == "MERGE")
+        out = re.findall(r"^(.+)\n\(Left out", merge, re.M)
+        self.assertEqual(out, ["FABLE 5.2'S FIRST VERSION"])  # version A, ranked last by everybody
 
 
 if __name__ == "__main__":
